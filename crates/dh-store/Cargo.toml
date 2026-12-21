@@ -1,0 +1,9 @@
+[package]
+name = "dh-store"
+description = "Device list, layouts and credentials"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]

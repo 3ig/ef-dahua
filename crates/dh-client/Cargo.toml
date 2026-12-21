@@ -1,0 +1,10 @@
+[package]
+name = "dh-client"
+description = "High-level device API"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+dh-transport.workspace = true

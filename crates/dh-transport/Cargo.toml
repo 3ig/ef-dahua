@@ -1,0 +1,11 @@
+[package]
+name = "dh-transport"
+description = "Byte-stream transports to a device: direct TCP and P2P tunnel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+tokio.workspace = true

@@ -1,0 +1,9 @@
+[package]
+name = "dh-media"
+description = "Stream demux, decode and export"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]

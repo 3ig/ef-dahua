@@ -1,0 +1,10 @@
+[package]
+name = "dh-app"
+description = "Desktop application"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+slint.workspace = true
