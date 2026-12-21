@@ -13,7 +13,7 @@ Public License 2.1 or later; on Windows and Linux with parts that are under the 
 General Public License 2 or later. On Linux it also contains libraries that FFmpeg and
 the window use. The source code is where the release got them from:
   macOS    https://ffmpeg.org/releases, built by packaging/macos/ffmpeg.sh
-  Windows  https://www.gyan.dev/ffmpeg/builds
+  Windows  https://github.com/GyanD/codexffmpeg/releases
   Linux    https://packages.ubuntu.com, Ubuntu 24.04
 
 It also contains these Rust packages:

@@ -20,8 +20,12 @@ runs:
       if: runner.os == 'Windows'
       shell: pwsh
       run: |
-        choco install ffmpeg-shared --version 8.0.1 -y --no-progress
-        $lib = Get-ChildItem "$env:ChocolateyInstall\lib\ffmpeg-shared" -Recurse -Directory -Filter include | Select-Object -First 1
-        if (-not $lib) { throw "FFmpeg headers not found" }
-        "FFMPEG_DIR=$($lib.Parent.FullName)" >> $env:GITHUB_ENV
-        "$($lib.Parent.FullName)\bin" >> $env:GITHUB_PATH
+        $name = "ffmpeg-8.1.2-full_build-shared"
+        $zip = "$env:RUNNER_TEMP\ffmpeg.zip"
+        curl.exe -fsSL --retry 3 -o $zip "https://github.com/GyanD/codexffmpeg/releases/download/8.1.2/$name.zip"
+        if ((Get-FileHash $zip).Hash -ne "274923c68904a9b76c73b908f57923dafba81155856cd742138515ded570d066") { throw "FFmpeg is not the expected file" }
+        Expand-Archive $zip $env:RUNNER_TEMP
+        $folder = "$env:RUNNER_TEMP\$name"
+        if (-not (Test-Path "$folder\include")) { throw "FFmpeg headers not found" }
+        "FFMPEG_DIR=$folder" >> $env:GITHUB_ENV
+        "$folder\bin" >> $env:GITHUB_PATH
