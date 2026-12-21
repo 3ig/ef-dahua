@@ -179,6 +179,7 @@ mod tests {
         assert_eq!(times, [0, 40, 80, 120, 121, 200, 240, 280, 320]);
         let length = input.duration() * 1000 / i64::from(ffmpeg::ffi::AV_TIME_BASE);
         assert_eq!(length, 360, "with the last frame");
+        drop(input); // Windows does not delete open files
         let bytes = std::fs::read(&path).unwrap();
         assert!(bytes.windows(4).any(|w| w == tag));
 
