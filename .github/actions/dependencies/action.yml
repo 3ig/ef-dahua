@@ -1,0 +1,27 @@
+name: Dependencies
+description: Installs FFmpeg and what else is needed to build. ffmpeg-next decides which FFmpeg versions work.
+runs:
+  using: composite
+  steps:
+    - name: Linux
+      if: runner.os == 'Linux'
+      shell: bash
+      run: >-
+        sudo apt-get update && sudo apt-get install -y
+        libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libxcursor-dev libxi-dev libwayland-dev libx11-dev
+        pkg-config libasound2-dev libclang-dev libavcodec-dev libavformat-dev libavutil-dev libswscale-dev
+    - name: macOS
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        brew install ffmpeg@8 pkgconf
+        echo "PKG_CONFIG_PATH=$(brew --prefix ffmpeg@8)/lib/pkgconfig" >> "$GITHUB_ENV"
+    - name: Windows
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        choco install ffmpeg-shared --version 8.0.1 -y --no-progress
+        $lib = Get-ChildItem "$env:ChocolateyInstall\lib\ffmpeg-shared" -Recurse -Directory -Filter include | Select-Object -First 1
+        if (-not $lib) { throw "FFmpeg headers not found" }
+        "FFMPEG_DIR=$($lib.Parent.FullName)" >> $env:GITHUB_ENV
+        "$($lib.Parent.FullName)\bin" >> $env:GITHUB_PATH

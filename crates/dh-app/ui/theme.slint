@@ -1,0 +1,62 @@
+// Design tokens. Everything in the window takes its colours and sizes from here.
+
+export global Theme {
+    // Layers, from the back to the front.
+    out property <color> canvas: #0B0D10;
+    out property <color> panel: #13161C;
+    out property <color> border: #222732;
+    out property <color> surface: #1C212B;
+    out property <color> surface-strong: #2A3140;
+    out property <color> letterbox: #050608;
+    out property <color> glass: #13161CCC;
+
+    out property <color> text: #E7EAF0;
+    out property <color> text-dim: #9BA5B5;
+    out property <color> text-faint: #6F7A8B;
+
+    out property <color> accent: #3B82F6;
+    out property <color> accent-hover: #5594F8;
+    out property <color> live: #EF4444;
+    out property <color> online: #10B981;
+    out property <color> event: #F59E0B;
+    out property <color> vehicle: #22D3EE;
+    out property <color> person: #A78BFA;
+    out property <color> offline: #6B7280;
+    // Scheduled recordings. The playhead has to stand out from them.
+    out property <color> recorded: #35507F;
+
+    out property <length> radius: 8px;
+    out property <length> radius-small: 6px;
+    out property <length> control: 32px;
+    out property <duration> fast: 120ms;
+    out property <duration> smooth: 200ms;
+
+    // Numbers use a font whose figures are all equally wide.
+    in property <string> mono: "Menlo";
+    // The title bar is part of the window's own top bar.
+    in property <bool> mac;
+
+    // Shared by all pulsing dots, so that they pulse together.
+    in-out property <bool> pulse: true;
+
+    // Why something was recorded: 0 is the schedule, then movement, a vehicle, a person.
+    pure public function cause(n: int) -> color {
+        return n == 1 ? event : n == 2 ? vehicle : n == 3 ? person : recorded;
+    }
+    pure public function cause-name(n: int) -> string {
+        return n == 1 ? "Movement" : n == 2 ? "Vehicle" : "Person";
+    }
+    pure public function two(n: int) -> string { return (n < 10 ? "0" : "") + n; }
+    pure public function clock(seconds: float) -> string {
+        return two(floor(seconds / 3600)) + ":" + two(mod(floor(seconds / 60), 60)) + ":" + two(mod(floor(seconds), 60));
+    }
+}
+
+// The one tooltip there can be. The window draws it above everything.
+export global Tips {
+    in-out property <string> text;
+    in-out property <string> key;
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <bool> below;
+}

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=ef-dahua
+Comment=Live view and recordings of Dahua cameras and recorders
+Exec=ef-dahua
+Icon=ef-dahua
+Categories=AudioVideo;Video;
+Terminal=false

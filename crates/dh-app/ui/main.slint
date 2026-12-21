@@ -1,0 +1,564 @@
+// The window. What the controls do is in `main.rs`.
+
+import { Theme, Tips } from "theme.slint";
+import { Icon, Label, Figures, Heading, IconButton, TextButton, Choice, Dot, Line, Spinner } from "widgets.slint";
+import { Camera, CameraTile, TileState } from "tile.slint";
+import { Timeline, Span } from "timeline.slint";
+import { Sidebar, DeviceRow, Link } from "sidebar.slint";
+import { AddDialog, PasswordDialog, RemoveDialog, OlderDialog, AboutDialog, UpdateState, CalendarDialog, ClipDialog, KeysDialog, Day } from "dialogs.slint";
+
+export { Theme, Camera, TileState, Span, DeviceRow, Link, Day, UpdateState }
+
+export enum Dialog { none, add, password, remove, calendar, clip, keys, older, about }
+// An unused place in the grid, in parts of it.
+export struct Cell { x: float, y: float, width: float, height: float }
+
+export component MainWindow inherits Window {
+    title: "ef-dahua";
+    icon: @image-url("../../../packaging/icon.png");
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 920px;
+    min-height: 560px;
+    background: Theme.canvas;
+    default-font-size: 13px;
+
+    in property <[DeviceRow]> devices;
+    in property <[Camera]> cameras;
+    in property <[image]> pictures; // apart, because they change all the time
+    in property <[Cell]> free-cells;
+    in property <Link> link;
+    in property <string> status;
+    in-out property <string> warning;
+    in property <bool> recordings-available;
+    in property <bool> recordings-mode;
+    in property <bool> substream; // for live view only
+    in property <int> grid; // as in `layout.rs`
+    in property <bool> expanded;
+    in property <int> audible: -1;
+    in-out property <bool> theater;
+    in-out property <bool> sidebar: true;
+
+    in-out property <Dialog> dialog;
+    in-out property <string> dialog-message;
+    in property <string> dialog-device;
+
+    in property <string> day-text;
+    in property <string> day-note;
+    in property <[Span]> spans;
+    in property <[Span]> marks;
+    in property <[int]> causes; // that occur, for the legend
+    in property <[string]> lanes;
+    in property <float> position: -1; // seconds after midnight
+    in property <string> position-text;
+    in property <bool> playing;
+    in property <[string]> speeds;
+    in property <int> speed;
+    in property <image> preview;
+    in property <int> pointed-cause;
+    in property <string> month-text;
+    in property <string> month-note;
+    in property <[Day]> month-days;
+
+    in property <string> clip-about;
+    in property <string> clip-from;
+    in property <string> clip-to;
+    in property <string> clip-folder;
+    // About something saved, or being saved.
+    in property <string> notice;
+    in property <float> notice-part: -1; // progress, or below 0
+    in property <bool> notice-folder;
+
+    in property <string> version;
+    in property <string> new-version; // or nothing
+    in property <UpdateState> update-state;
+    in property <bool> update-installable;
+    in property <string> update-note;
+    in property <float> update-part;
+    in property <bool> check-for-updates;
+    callback look-for-update();
+    callback install-update();
+    callback open-release();
+    callback restart();
+    callback change-check-for-updates(bool);
+
+    callback connect(string);
+    callback disconnect();
+    callback ask-remove(string);
+    callback remove();
+    callback use-older();
+    callback add(string, string, string, string, string, bool);
+    callback password-entered(string, bool);
+    callback show-recordings(bool);
+    callback use-substream(bool);
+    callback choose-grid(int);
+    callback camera-clicked(int); // in the sidebar
+    callback select(int);
+    callback expand(int);
+    callback snapshot(int); // -1: the selected one
+    callback toggle-sound(int);
+    callback zoomed(int, float);
+    callback steer(int, int, int); // camera, motion or -1, speed
+    callback preset(int, int);
+    callback area-changed(length, length);
+    callback theater-changed();
+    callback all-cameras();
+    callback choose-speed(int);
+    callback open-calendar();
+    callback move-month(int);
+    callback choose-day(int);
+    callback move-day(int); // 0: today
+    callback play-at(float);
+    callback hovered(int, float, float);
+    callback toggle-play();
+    callback arrow(int);
+    callback skip(int); // seconds
+    callback open-clip();
+    callback save-clip(string, string, string);
+    callback end-notice(); // cancels saving, or hides the text
+    callback open-folder();
+    callback leave(); // Esc
+
+    property <bool> chrome: !root.theater;
+    // Room beside the sidebar. The bars leave out what does not fit.
+    property <length> room: root.width - (root.sidebar && root.chrome ? 248px : 0px);
+    property <bool> narrow: root.room < 900px;
+    property <bool> connected: root.cameras.length > 0;
+
+    function set-theater(on: bool) { root.theater = on; root.theater-changed(); }
+    function close-dialog() { root.dialog = Dialog.none; }
+
+    // Also called for keys that have these letters only on Latin keyboards.
+    public function letter(text: string) -> bool {
+        if (root.dialog != Dialog.none) { return false; }
+        if (text == "f") { root.set-theater(!root.theater); return true; }
+        if (text == "m") { root.toggle-sound(-1); return true; }
+        if (text == "s") { root.snapshot(-1); return true; }
+        if (text == "q") {
+            if (root.recordings-available && !root.recordings-mode) { root.use-substream(!root.substream); }
+            return true;
+        }
+        if (text == "b") { root.sidebar = !root.sidebar; return true; }
+        return false;
+    }
+
+    changed dialog => { if (root.dialog == Dialog.none) { keys.focus(); } }
+    forward-focus: keys;
+    init => { keys.focus(); }
+
+    if Theme.mac: MenuBar {
+        Menu {
+            title: "File";
+            MenuItem { title: "Add Device…"; shortcut: @keys(Control + N); enabled: root.dialog == Dialog.none; activated => { root.dialog-message = ""; root.dialog = Dialog.add; } }
+            MenuItem { title: "Disconnect"; enabled: root.link != Link.none; activated => { root.disconnect(); } }
+            MenuSeparator { }
+            MenuItem { title: "Save Snapshot"; shortcut: @keys(Control + Shift + S); enabled: root.connected; activated => { root.snapshot(-1); } }
+            MenuItem { title: "Save Clip…"; shortcut: @keys(Control + E); enabled: root.recordings-mode && root.spans.length > 0 && root.dialog == Dialog.none; activated => { root.open-clip(); } }
+        }
+        Menu {
+            title: "View";
+            MenuItem { title: "Live"; shortcut: @keys(Control + L); enabled: root.recordings-mode; activated => { root.show-recordings(false); } }
+            MenuItem { title: "Recordings"; shortcut: @keys(Control + R); enabled: root.recordings-available && !root.recordings-mode; activated => { root.show-recordings(true); } }
+            MenuItem { title: root.substream ? "Use Main Stream (HD)" : "Use Substream (SD)"; enabled: root.recordings-available && !root.recordings-mode; activated => { root.use-substream(!root.substream); } }
+            MenuSeparator { }
+            MenuItem { title: root.sidebar ? "Hide Sidebar" : "Show Sidebar"; shortcut: @keys(Control + B); activated => { root.sidebar = !root.sidebar; } }
+            MenuItem { title: root.theater ? "Leave Full Screen Video" : "Full Screen Video"; activated => { root.set-theater(!root.theater); } }
+        }
+        Menu {
+            title: "Playback";
+            MenuItem { title: root.playing ? "Pause" : "Play"; enabled: root.recordings-mode; activated => { root.toggle-play(); } }
+            MenuItem { title: "Choose Day…"; shortcut: @keys(Control + D); enabled: root.recordings-mode && root.dialog == Dialog.none; activated => { root.open-calendar(); } }
+        }
+        Menu {
+            title: "Help";
+            MenuItem { title: "About ef-dahua"; enabled: root.dialog == Dialog.none; activated => { root.dialog = Dialog.about; } }
+            MenuItem { title: "Check for Updates…"; enabled: root.dialog == Dialog.none; activated => { root.dialog = Dialog.about; root.look-for-update(); } }
+            MenuItem { title: "Keyboard Shortcuts"; enabled: root.dialog == Dialog.none; activated => { root.dialog = Dialog.keys; } }
+        }
+    }
+
+    Timer {
+        interval: 900ms;
+        running: (root.connected && !root.recordings-mode) || root.link == Link.connecting || root.link == Link.lost;
+        triggered => { Theme.pulse = !Theme.pulse; }
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (root.dialog != Dialog.none) {
+                if (event.text == Key.Escape) { root.close-dialog(); return accept; }
+                return reject;
+            }
+            if (event.modifiers.control || event.modifiers.meta || event.modifiers.alt) { return reject; }
+            if (event.text == Key.LeftArrow) { root.arrow(-1); return accept; }
+            if (event.text == Key.RightArrow) { root.arrow(1); return accept; }
+            if (event.repeat) { return reject; }
+            if (event.text == Key.Escape) {
+                if (root.theater) { root.set-theater(false); } else { root.leave(); }
+                return accept;
+            }
+            if (event.text == " ") { root.toggle-play(); return accept; }
+            if (event.text == Key.Return) { root.expand(-1); return accept; }
+            if (root.letter(event.text.to-lowercase())) { return accept; }
+            if (event.text == "?") { root.dialog = Dialog.keys; return accept; }
+            if (event.text >= "0" && event.text <= "6") { root.choose-grid(event.text.to-float()); return accept; }
+            return reject;
+        }
+
+        HorizontalLayout {
+            x: 0px; // the window does not take its size from this
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            sidebar := Sidebar {
+                property <bool> open: root.sidebar && root.chrome;
+                width: self.open ? self.full-width : 0px;
+                animate width { duration: Theme.smooth; easing: ease-out; }
+                visible: self.width > 0px;
+                devices: root.devices;
+                cameras: root.cameras;
+                link: root.link;
+                choosing: root.recordings-mode;
+                enabled: root.dialog == Dialog.none;
+                warning: root.warning;
+                add => { root.dialog-message = ""; root.dialog = Dialog.add; }
+                connect(id) => { root.connect(id); }
+                disconnect => { root.disconnect(); }
+                remove(id) => { root.ask-remove(id); }
+                camera-clicked(i) => { root.camera-clicked(i); }
+                all-cameras => { root.all-cameras(); }
+                dismiss-warning => { root.warning = ""; }
+                version: root.version;
+                new-version: root.new-version;
+                about => { root.dialog = Dialog.about; }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+
+                if root.chrome: Rectangle {
+                    height: 44px;
+                    background: Theme.panel;
+                    WindowMoveArea { }
+                    HorizontalLayout {
+                        padding: 6px;
+                        // Room for the window's own buttons.
+                        padding-left: Theme.mac && sidebar.width < 80px ? 84px - sidebar.width : 8px;
+                        padding-right: 8px;
+                        spacing: 8px;
+                        IconButton {
+                            icon: @image-url("icons/sidebar.svg");
+                            tip: root.sidebar ? "Hide sidebar" : "Show sidebar";
+                            key: "B";
+                            clicked => { root.sidebar = !root.sidebar; }
+                        }
+                        if root.recordings-available: Choice {
+                            cell: root.narrow ? 40px : 92px;
+                            tips: ["Live", "Recordings"];
+                            names: ["Live", "Recordings"];
+                            icons: root.narrow ? [@image-url("icons/live.svg"), @image-url("icons/history.svg")] : [];
+                            keys: Theme.mac ? ["⌘L", "⌘R"] : ["", ""];
+                            chosen: root.recordings-mode ? 1 : 0;
+                            choose(i) => { root.show-recordings(i == 1); }
+                        }
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 8px;
+                            if root.link != Link.none: VerticalLayout {
+                                alignment: center;
+                                Dot {
+                                    tint: root.link == Link.online ? Theme.online : Theme.event;
+                                    pulsing: root.link != Link.online;
+                                }
+                            }
+                            Label { text: root.connected ? root.status : ""; overflow: elide; min-width: 0px; }
+                        }
+                        if root.recordings-available && !root.recordings-mode: Choice {
+                            cell: 32px;
+                            names: ["HD", "SD"];
+                            tips: ["Main stream: full quality", "Substream: uses less bandwidth"];
+                            keys: ["Q", "Q"];
+                            chosen: root.substream ? 1 : 0;
+                            choose(i) => { root.use-substream(i == 1); }
+                        }
+                        if root.connected: Choice {
+                            cell: root.narrow ? 28px : 32px;
+                            tips: ["Fit all cameras", "One camera", "2 × 2", "3 × 3", "4 × 4", "One large, five small", "One large, seven small"];
+                            keys: ["0", "1", "2", "3", "4", "5", "6"];
+                            icons: [@image-url("icons/auto.svg"), @image-url("icons/grid-1.svg"), @image-url("icons/grid-2.svg"), @image-url("icons/grid-3.svg"), @image-url("icons/grid-4.svg"), @image-url("icons/focus-5.svg"), @image-url("icons/focus-7.svg")];
+                            chosen: root.grid;
+                            choose(i) => { root.choose-grid(i); }
+                        }
+                        IconButton { icon: @image-url("icons/keyboard.svg"); tip: "Keyboard shortcuts"; key: "?"; enabled: root.dialog == Dialog.none; clicked => { root.dialog = Dialog.keys; } }
+                        IconButton { icon: @image-url("icons/theater.svg"); tip: "Only the video, full screen"; key: "F"; clicked => { root.set-theater(true); } }
+                    }
+                    Line { y: parent.height - 1px; height: 1px; }
+                }
+
+                area := Rectangle {
+                    property <length> gap: root.theater ? 0px : 4px;
+                    vertical-stretch: 1;
+                    background: root.theater ? black : Theme.canvas;
+                    clip: true;
+                    changed width => { root.area-changed(self.width, self.height); }
+                    changed height => { root.area-changed(self.width, self.height); }
+                    TouchArea { double-clicked => { if (root.expanded) { root.leave(); } } }
+
+                    for cell in root.free-cells: Rectangle {
+                        x: cell.x * (area.width - area.gap) + area.gap;
+                        y: cell.y * (area.height - area.gap) + area.gap;
+                        width: cell.width * (area.width - area.gap) - area.gap;
+                        height: cell.height * (area.height - area.gap) - area.gap;
+                        border-radius: Theme.radius;
+                        border-width: 1px;
+                        border-color: Theme.panel;
+                    }
+                    for camera[i] in root.cameras: Rectangle {
+                        // Moves when the grid changes, but not when the window does.
+                        property <float> left: camera.x;
+                        property <float> top: camera.y;
+                        property <float> wide: camera.width;
+                        property <float> high: camera.height;
+                        animate left, top, wide, high { duration: Theme.smooth; easing: ease-out; }
+                        x: self.left * (area.width - area.gap) + area.gap;
+                        y: self.top * (area.height - area.gap) + area.gap;
+                        width: self.wide * (area.width - area.gap) - area.gap;
+                        height: self.high * (area.height - area.gap) - area.gap;
+                        visible: camera.shown;
+                        CameraTile {
+                            camera: camera;
+                            picture: root.pictures[i];
+                            live: !root.recordings-mode;
+                            expanded: root.expanded;
+                            audible: root.audible == i;
+                            selected => { root.select(i); keys.focus(); }
+                            expand => { root.expand(i); }
+                            snapshot => { root.snapshot(i); }
+                            toggle-sound => { root.toggle-sound(i); }
+                            steer(motion, speed) => { root.steer(i, motion, speed); }
+                            preset(n) => { root.preset(i, n); }
+                            zoomed(factor) => { root.zoomed(i, factor); }
+                        }
+                    }
+
+                    if !root.connected: VerticalLayout {
+                        alignment: center;
+                        spacing: 14px;
+                        HorizontalLayout {
+                            alignment: center;
+                            if root.link == Link.none: Icon { source: @image-url("icons/live.svg"); size: 40px; color: Theme.surface-strong; }
+                            if root.link != Link.none: Spinner { }
+                        }
+                        Text {
+                            text: root.status != "" ? root.status : root.devices.length == 0 ? "No devices yet" : "Choose a device to watch";
+                            color: root.link == Link.none && root.status != "" ? Theme.text : Theme.text-dim;
+                            font-size: 15px;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        if root.devices.length == 0 && root.link == Link.none: HorizontalLayout {
+                            alignment: center;
+                            TextButton { text: "Add device"; primary: true; enabled: root.dialog == Dialog.none; clicked => { root.dialog-message = ""; root.dialog = Dialog.add; } }
+                        }
+                    }
+
+                    // Something saved, or being saved.
+                    if root.notice != "": Rectangle {
+                        width: min(area.width - 24px, message.preferred-width);
+                        height: 44px;
+                        y: area.height - self.height - 16px;
+                        background: Theme.panel;
+                        border-radius: Theme.radius;
+                        border-width: 1px;
+                        border-color: Theme.surface-strong;
+                        drop-shadow-blur: 20px;
+                        drop-shadow-color: #00000090;
+                        TouchArea { }
+                        message := HorizontalLayout {
+                            padding: 6px;
+                            padding-left: 14px;
+                            spacing: 8px;
+                            Text { text: root.notice; color: Theme.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                            if root.notice-folder: TextButton { text: "Open folder"; clicked => { root.open-folder(); } }
+                            if root.notice-part >= 0: TextButton { text: "Cancel"; clicked => { root.end-notice(); } }
+                            if root.notice-part < 0: IconButton { icon: @image-url("icons/close.svg"); icon-size: 14px; name: "Close"; clicked => { root.end-notice(); } }
+                        }
+                        if root.notice-part >= 0: Rectangle {
+                            x: 8px;
+                            y: parent.height - 3px;
+                            width: (parent.width - 16px) * root.notice-part;
+                            height: 2px;
+                            border-radius: 1px;
+                            background: Theme.accent;
+                            animate width { duration: Theme.smooth; }
+                        }
+                    }
+                }
+
+                if root.recordings-mode && root.connected && root.chrome: VerticalLayout {
+                    Rectangle {
+                        background: Theme.panel;
+                        Line { y: 0px; height: 1px; }
+                        VerticalLayout {
+                            HorizontalLayout {
+                                height: 48px;
+                                padding: 8px;
+                                spacing: 10px;
+                                HorizontalLayout {
+                                    IconButton { icon: @image-url("icons/left.svg"); tip: "Previous day"; clicked => { root.move-day(-1); } }
+                                    TextButton {
+                                        text: root.day-text;
+                                        tip: "Choose a day";
+                                        name: "Choose a day, now " + root.day-text;
+                                        width: 128px;
+                                        enabled: root.dialog == Dialog.none;
+                                        clicked => { root.open-calendar(); }
+                                    }
+                                    IconButton { icon: @image-url("icons/right.svg"); tip: "Next day"; clicked => { root.move-day(1); } }
+                                    if root.room > 700px: IconButton { icon: @image-url("icons/today.svg"); tip: "Today"; clicked => { root.move-day(0); } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 2px;
+                                    IconButton { icon: @image-url("icons/back.svg"); tip: "5 seconds back"; key: "←"; enabled: root.position >= 0; clicked => { root.skip(-5); } }
+                                    IconButton {
+                                        icon: root.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
+                                        tip: root.playing ? "Pause" : "Play";
+                                        key: "Space";
+                                        primary: true;
+                                        width: 40px;
+                                        enabled: root.playing || root.spans.length > 0;
+                                        clicked => { root.toggle-play(); }
+                                    }
+                                    IconButton { icon: @image-url("icons/forward.svg"); tip: "5 seconds forward"; key: "→"; enabled: root.position >= 0; clicked => { root.skip(5); } }
+                                }
+                                Figures {
+                                    text: root.position-text != "" ? root.position-text : "--:--:--";
+                                    color: root.position-text != "" ? Theme.text : Theme.text-faint;
+                                    font-size: 14px;
+                                    width: 108px;
+                                }
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 10px;
+                                    for cause in root.day-note == "" && root.room > (root.causes.length > 1 ? 1080px : 930px) ? root.causes : []: HorizontalLayout {
+                                        spacing: 5px;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Rectangle { width: 8px; height: 8px; border-radius: 2px; background: Theme.cause(cause); }
+                                        }
+                                        Label { text: Theme.cause-name(cause); font-size: 11px; }
+                                    }
+                                    Label { text: root.day-note; horizontal-stretch: 1; min-width: 0px; overflow: elide; }
+                                }
+                                if root.narrow: TextButton {
+                                    text: root.speeds[root.speed];
+                                    tip: "Speed: click for the next one";
+                                    width: 48px;
+                                    clicked => { root.choose-speed(mod(root.speed + 1, root.speeds.length)); }
+                                }
+                                if !root.narrow: Choice { cell: 30px; figures: true; names: root.speeds; tips: ["Half speed", "Normal speed", "2 times as fast", "4 times as fast", "8 times as fast"]; chosen: root.speed; choose(i) => { root.choose-speed(i); } }
+                                if root.room > 740px: Choice {
+                                    property <float> length: timeline.length;
+                                    cell: 34px;
+                                    figures: true;
+                                    names: ["24h", "1h", "15m", "1m"];
+                                    tips: ["Whole day", "One hour", "15 minutes", "One minute"];
+                                    chosen: self.length > 86000 ? 0 : self.length == 3600 ? 1 : self.length == 900 ? 2 : self.length == 60 ? 3 : -1;
+                                    choose(i) => {
+                                        timeline.show([86400, 3600, 900, 60][i], root.position >= 0 ? root.position : timeline.from + timeline.length / 2);
+                                    }
+                                }
+                                IconButton { icon: @image-url("icons/save.svg"); tip: "Save clip"; key: Theme.mac ? "⌘E" : ""; enabled: root.dialog == Dialog.none && root.notice-part < 0 && root.spans.length > 0; clicked => { root.open-clip(); } }
+                            }
+                            timeline := Timeline {
+                                spans: root.spans;
+                                marks: root.marks;
+                                lanes: root.lanes;
+                                position: root.position;
+                                preview: root.preview;
+                                chosen(at) => { root.play-at(at); }
+                                pointed-cause: root.pointed-cause;
+                                hovered(lane, at, exact) => { root.hovered(lane, at, exact); }
+                                step(by) => { root.skip(by * 300); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.dialog == Dialog.add: AddDialog {
+            message: root.dialog-message;
+            closed => { root.close-dialog(); }
+            add(name, address, port, user, password, keep) => { root.add(name, address, port, user, password, keep); }
+        }
+        if root.dialog == Dialog.password: PasswordDialog {
+            device: root.dialog-device;
+            message: root.dialog-message;
+            closed => { root.close-dialog(); }
+            entered(password, keep) => { root.password-entered(password, keep); }
+        }
+        if root.dialog == Dialog.remove: RemoveDialog {
+            device: root.dialog-device;
+            closed => { root.close-dialog(); }
+            remove => { root.remove(); }
+        }
+        if root.dialog == Dialog.older: OlderDialog {
+            camera: root.dialog-device;
+            closed => { root.close-dialog(); }
+            accepted => { root.use-older(); }
+        }
+        if root.dialog == Dialog.calendar: CalendarDialog {
+            month: root.month-text;
+            note: root.month-note;
+            days: root.month-days;
+            closed => { root.close-dialog(); }
+            move(by) => { root.move-month(by); }
+            choose(day) => { root.choose-day(day); }
+        }
+        if root.dialog == Dialog.clip: ClipDialog {
+            about: root.clip-about;
+            from: root.clip-from;
+            to: root.clip-to;
+            folder: root.clip-folder;
+            message: root.dialog-message;
+            closed => { root.close-dialog(); }
+            save(from, to, folder) => { root.save-clip(from, to, folder); }
+        }
+        if root.dialog == Dialog.about: AboutDialog {
+            version: root.version;
+            state: root.update-state;
+            new-version: root.new-version;
+            installable: root.update-installable;
+            note: root.update-note;
+            part: root.update-part;
+            automatic: root.check-for-updates;
+            closed => { root.close-dialog(); }
+            look => { root.look-for-update(); }
+            install => { root.install-update(); }
+            open-page => { root.open-release(); }
+            restart => { root.restart(); }
+            change-automatic(on) => { root.change-check-for-updates(on); }
+        }
+        if root.dialog == Dialog.keys: KeysDialog { closed => { root.close-dialog(); } }
+
+        if Tips.text != "": Rectangle {
+            width: words.preferred-width;
+            height: 26px;
+            x: clamp(Tips.x - self.width / 2, 6px, root.width - self.width - 6px);
+            y: Tips.below ? Tips.y : Tips.y - self.height;
+            background: Theme.surface-strong;
+            border-radius: 5px;
+            drop-shadow-blur: 10px;
+            drop-shadow-color: #00000080;
+            words := HorizontalLayout {
+                padding-left: 9px;
+                padding-right: 9px;
+                spacing: 8px;
+                Text { text: Tips.text; color: Theme.text; font-size: 12px; vertical-alignment: center; }
+                if Tips.key != "": Figures { text: Tips.key; color: Theme.text-dim; font-size: 11px; }
+            }
+        }
+    }
+}

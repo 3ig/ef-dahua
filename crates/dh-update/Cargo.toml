@@ -1,0 +1,20 @@
+[package]
+name = "dh-update"
+description = "Finds and installs new versions of the app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+self_update.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+flate2 = "1"
+serde_json.workspace = true
+tar = "0.4"
+zip = { version = "9", default-features = false, features = ["deflate"] }

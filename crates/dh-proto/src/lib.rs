@@ -6,6 +6,12 @@
 
 #![forbid(unsafe_code)]
 
+pub mod dhip;
+pub mod dvrip;
+pub mod p2p;
+pub mod rpc;
+pub mod time;
+
 use bytes::BytesMut;
 
 /// Errors raised while decoding bytes received from a device.

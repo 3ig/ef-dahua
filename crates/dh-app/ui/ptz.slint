@@ -1,0 +1,112 @@
+// Buttons that move a camera for as long as they are held.
+
+import { Theme } from "theme.slint";
+import { Icon, Label, Choice, TextButton, Heading } from "widgets.slint";
+
+component Hold inherits Rectangle {
+    in property <image> icon;
+    in property <string> name;
+    callback begin();
+    callback end();
+    width: 34px;
+    height: 34px;
+    border-radius: Theme.radius-small;
+    background: touch.pressed ? Theme.accent : touch.has-hover ? Theme.surface-strong : Theme.surface;
+    animate background { duration: Theme.fast; }
+    accessible-role: button;
+    accessible-label: root.name;
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        changed pressed => { if (self.pressed) { root.begin(); } else { root.end(); } }
+    }
+    Icon { source: root.icon; size: 18px; color: touch.pressed ? white : Theme.text; }
+}
+
+export component PtzController inherits Rectangle {
+    in property <bool> pan;
+    in property <bool> tilt;
+    in property <bool> zoom;
+    in property <bool> focus-lens;
+    in property <[string]> presets;
+    // A motion in the order of `MOTIONS` in main.rs, and a speed from 1 to 8.
+    callback begin(int, int);
+    callback end();
+    callback preset(int);
+
+    property <int> pace: 1;
+    property <int> speed: root.pace == 0 ? 2 : root.pace == 1 ? 4 : 7;
+    function go(motion: int) { root.begin(motion, root.speed); }
+
+    width: content.preferred-width;
+    height: content.preferred-height;
+    border-radius: Theme.radius;
+    background: #13161CEB;
+    border-width: 1px;
+    border-color: #FFFFFF1A;
+    TouchArea { // not for the picture behind
+        scroll-event(event) => { return accept; }
+    }
+    content := HorizontalLayout {
+        padding: 10px;
+        spacing: 12px;
+        if root.pan || root.tilt: VerticalLayout {
+            alignment: start;
+            spacing: 8px;
+            Rectangle {
+                width: 110px;
+                height: 110px;
+                if root.pan && root.tilt: Hold { x: 0px; y: 0px; icon: @image-url("icons/up-left.svg"); name: "Up and left"; begin => { root.go(4); } end => { root.end(); } }
+                if root.tilt: Hold { x: 38px; y: 0px; icon: @image-url("icons/up.svg"); name: "Up"; begin => { root.go(0); } end => { root.end(); } }
+                if root.pan && root.tilt: Hold { x: 76px; y: 0px; icon: @image-url("icons/up-right.svg"); name: "Up and right"; begin => { root.go(5); } end => { root.end(); } }
+                if root.pan: Hold { x: 0px; y: 38px; icon: @image-url("icons/left.svg"); name: "Left"; begin => { root.go(2); } end => { root.end(); } }
+                if root.pan: Hold { x: 76px; y: 38px; icon: @image-url("icons/right.svg"); name: "Right"; begin => { root.go(3); } end => { root.end(); } }
+                if root.pan && root.tilt: Hold { x: 0px; y: 76px; icon: @image-url("icons/down-left.svg"); name: "Down and left"; begin => { root.go(6); } end => { root.end(); } }
+                if root.tilt: Hold { x: 38px; y: 76px; icon: @image-url("icons/down.svg"); name: "Down"; begin => { root.go(1); } end => { root.end(); } }
+                if root.pan && root.tilt: Hold { x: 76px; y: 76px; icon: @image-url("icons/down-right.svg"); name: "Down and right"; begin => { root.go(7); } end => { root.end(); } }
+            }
+            Choice {
+                cell: 33px;
+                figures: true;
+                names: ["1", "2", "3"];
+                tips: ["Slow", "Medium speed", "Fast"];
+                chosen: root.pace;
+                choose(i) => { root.pace = i; }
+            }
+        }
+        if root.zoom || root.focus-lens: VerticalLayout {
+            alignment: start;
+            spacing: 4px;
+            if root.zoom: Label { text: "Zoom"; }
+            if root.zoom: HorizontalLayout {
+                spacing: 4px;
+                Hold { icon: @image-url("icons/minus.svg"); name: "Zoom out"; begin => { root.go(9); } end => { root.end(); } }
+                Hold { icon: @image-url("icons/plus.svg"); name: "Zoom in"; begin => { root.go(8); } end => { root.end(); } }
+            }
+            if root.focus-lens: Label { text: "Focus"; }
+            if root.focus-lens: HorizontalLayout {
+                spacing: 4px;
+                Hold { icon: @image-url("icons/minus.svg"); name: "Focus nearer"; begin => { root.go(10); } end => { root.end(); } }
+                Hold { icon: @image-url("icons/plus.svg"); name: "Focus farther"; begin => { root.go(11); } end => { root.end(); } }
+            }
+        }
+        if root.presets.length > 0: VerticalLayout {
+            spacing: 4px;
+            width: 112px;
+            Label { text: "Saved positions"; }
+            Flickable {
+                height: 124px;
+                content-height: list.preferred-height;
+                list := VerticalLayout {
+                    alignment: start;
+                    spacing: 4px;
+                    for name[i] in root.presets: TextButton {
+                        text: name;
+                        height: 26px;
+                        font-size: 12px;
+                        clicked => { root.preset(i); }
+                    }
+                }
+            }
+        }
+    }
+}

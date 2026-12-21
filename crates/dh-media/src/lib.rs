@@ -1,3 +1,10 @@
-//! Stream demux, decode and export. Blocked on `specs/media-dhav.md`.
+//! Stream demux and decode.
 
-#![forbid(unsafe_code)]
+// One place in `mp4` needs it.
+#![deny(unsafe_code)]
+
+pub mod clock;
+pub mod decode;
+pub mod dhav;
+pub mod mp4;
+pub mod sound;

@@ -4,7 +4,13 @@ description = "High-level device API"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
 dh-transport.workspace = true
+dh-proto.workspace = true
+bytes.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true

@@ -1,43 +1,168 @@
-# ef-dahua
+<p align="center">
+  <img src="packaging/icon.png" width="96" alt="">
+</p>
 
-An independent, open-source desktop client for Dahua cameras and recorders,
-for macOS, Windows and Linux. Written from scratch in Rust; see
-[CLEANROOM.md](CLEANROOM.md) for how it stays independent of vendor code.
+<h1 align="center">ef-dahua</h1>
 
-**Status:** skeleton. Nothing talks to a device yet.
+<p align="center">
+  A fast, native desktop app for Dahua cameras and recorders.<br>
+  For macOS, Windows and Linux. Free software, written from scratch in Rust.
+</p>
 
-## v1 scope
+<p align="center">
+  <a href="https://github.com/3ig/ef-dahua/releases/latest">Download</a> ·
+  <a href="#getting-started">Getting started</a> ·
+  <a href="#building-from-source">Build from source</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
+</p>
 
-- Add devices by P2P serial number or by IP; LAN discovery
-- Live view grid, main/sub stream, PTZ
-- Recording search, playback, clip export, snapshots
-- Device configuration, alarm centre, device log search
+![Four cameras of a recorder, live, side by side](docs/images/live.jpg)
 
-Access control, attendance and video intercom are not planned for v1.
+<sub>The pictures in this file show invented scenes, played by a simulated recorder.</sub>
 
-## Layout
+## What it does
+
+- **Live view** of up to 16 cameras in a grid, in full quality (HD) or from the
+  substream (SD), which saves bandwidth.
+- **Recordings** on a timeline with motion marks: several cameras in step, from half
+  to eight times normal speed, or picture by picture.
+- **Clips and snapshots.** Parts of recordings are saved as MP4 in their original
+  quality, without encoding them again.
+- **Camera movement** for cameras that can pan, tilt and zoom, with their presets.
+- **Connects by serial number** (P2P), without port forwarding, or by IP address.
+- **Updates itself** from this repository, if you want it to.
+- No account, no cloud service of its own, no telemetry.
+
+![A recording with its timeline](docs/images/recordings.jpg)
+
+## Status
+
+This is an early version. It was tried with two real recorders, both connected by
+serial number: a current one reached directly, and an older one through the
+manufacturer's relay.
+
+| | |
+| --- | --- |
+| Live view, recordings, clips, SD substream | Tried with both recorders |
+| Moving a camera (PTZ) | Tried with one |
+| macOS on Apple silicon | In daily use |
+| Linux | Passes its tests and opens on a virtual screen (ARM); not tried on a real desktop yet |
+| Windows, macOS on Intel | Not tried yet |
+| Devices added by IP address | Not tried with a real device yet |
+| Sound, marks for persons and vehicles | Tried with a simulated recorder only |
+| Alarms, device settings, device log, finding devices in the network | Planned |
+
+Access control, attendance and video intercom are not planned.
+[Tell us](https://github.com/3ig/ef-dahua/issues) how it works with your device.
+
+## Getting started
+
+Get the file for your computer from the
+[latest release](https://github.com/3ig/ef-dahua/releases/latest):
+
+| System | File |
+| --- | --- |
+| Mac with Apple silicon | `…-aarch64-apple-darwin.dmg` |
+| Mac with an Intel processor | `…-x86_64-apple-darwin.dmg` |
+| Windows 10 or later | `…-x86_64-pc-windows-msvc.zip` |
+| Linux (Ubuntu 24.04, Debian 13 or newer) | `…-linux-gnu.AppImage` |
+
+- **macOS:** open the image and drag the app to Applications. The app is not notarized
+  by Apple, so macOS refuses to open it the first time. Allow it in System Settings →
+  Privacy & Security → Open Anyway.
+- **Windows:** unpack the whole folder to a place that you may write to, and start
+  `ef-dahua.exe`. SmartScreen may warn, because the program is not signed.
+- **Linux:** make the file executable and start it.
+
+Then choose **Add device** and enter the serial number, which is on the label of the
+device and in its menu, with the user name and password of the device. Press `?` for
+the keyboard shortcuts.
+
+## Security and privacy
+
+- Passwords are kept in the keychain of your system, and only if you ask for it.
+- With a serial number, the app asks the manufacturer's P2P servers for the way to the
+  device, as the manufacturer's own apps do. **That tunnel is not encrypted**: this is
+  how the protocol works. Use a long, unique password for each device.
+- Once a day the app asks GitHub for the newest version. GitHub sees your IP address
+  then, and nothing about your devices. Turn it off in Help → About ef-dahua.
+- An update is installed only when you ask for it, and only if its checksum is the one
+  that GitHub publishes.
+
+See [SECURITY.md](SECURITY.md) for reporting a weakness.
+
+## Building from source
+
+You need Rust 1.85 or later, libclang, `pkg-config` and the development files of
+FFmpeg 5.1 to 8.
+
+<details>
+<summary>macOS</summary>
+
+```bash
+brew install ffmpeg@8 pkgconf
+```
+
+```bash
+export PKG_CONFIG_PATH="$(brew --prefix ffmpeg@8)/lib/pkgconfig"
+```
+
+</details>
+
+<details>
+<summary>Debian and Ubuntu</summary>
+
+```bash
+sudo apt-get install build-essential pkg-config libclang-dev libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libasound2-dev libavcodec-dev libavformat-dev libavutil-dev libswscale-dev
+```
+
+</details>
+
+<details>
+<summary>Windows</summary>
+
+Install the C++ build tools of Visual Studio and LLVM. Set `FFMPEG_DIR` to a folder
+with a shared build of FFmpeg, and add its `bin` folder to `PATH`.
+
+</details>
+
+```bash
+cargo run --release -p dh-app
+```
+
+The scripts in [packaging](packaging) make the files of a release.
+
+There is also a tool for the command line, for example to find out why a device does
+not answer:
+
+```bash
+cargo run -p dh-cli -- --help
+```
+
+## How it is made
 
 | Path | Purpose |
 | --- | --- |
-| `specs/` | Protocol specifications (written by analysis sessions only) |
-| `crates/dh-proto` | Framing, codecs, authentication; no I/O |
-| `crates/dh-transport` | Direct TCP and P2P tunnel behind one trait |
-| `crates/dh-client` | High-level device API |
-| `crates/dh-media` | Stream demux, decode, export |
-| `crates/dh-store` | Device list, layouts, credentials |
-| `crates/dh-cli` | Headless command-line tool |
-| `crates/dh-app` | Desktop UI (Slint) |
+| [`specs`](specs) | Descriptions of the protocols |
+| [`crates/dh-proto`](crates/dh-proto) | Messages, codecs and authentication; no input or output |
+| [`crates/dh-transport`](crates/dh-transport) | TCP and the P2P tunnel |
+| [`crates/dh-client`](crates/dh-client) | What one can ask a device |
+| [`crates/dh-media`](crates/dh-media) | Streams, decoding, MP4 |
+| [`crates/dh-store`](crates/dh-store) | Saved devices, passwords and settings |
+| [`crates/dh-update`](crates/dh-update) | New versions, with [self_update](https://github.com/jaemk/self_update) |
+| [`crates/dh-app`](crates/dh-app) | The desktop app, with [Slint](https://slint.dev) |
+| [`crates/dh-cli`](crates/dh-cli) | The command-line tool |
 
-## Build
-
-```bash
-cargo build --workspace
-```
-
-```bash
-cargo run -p dh-app
-```
+The protocols were described first, by people and tools that did not write the app;
+the app was written from those descriptions only. It contains no code or files of the
+manufacturer. [CLEANROOM.md](CLEANROOM.md) has the rules, and every contribution must
+keep to them.
 
 ## Licence
 
-GPL-3.0-or-later.
+[GPL-3.0-or-later](LICENSE). Releases contain [FFmpeg](https://ffmpeg.org) and other
+libraries; their licences come with them in `THIRD-PARTY.txt`.
+
+This project is independent. It is not made, endorsed or supported by Dahua Technology.
+"Dahua" is a trademark of its owner and is used here only to say which devices the app
+works with. Use it only with devices that you own or may access.

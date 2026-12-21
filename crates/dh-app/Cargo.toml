@@ -4,7 +4,27 @@ description = "Desktop application"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
 slint.workspace = true
+anyhow.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+clap.workspace = true
+cpal.workspace = true
+image.workspace = true
+dh-client.workspace = true
+dh-media.workspace = true
+dh-store.workspace = true
+dh-transport.workspace = true
+dh-update.workspace = true
+tokio.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true
+
+[dev-dependencies]
+dh-proto.workspace = true
+serde_json.workspace = true

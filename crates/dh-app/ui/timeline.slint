@@ -1,0 +1,179 @@
+// A day of recordings, one track for each camera, that can be zoomed.
+
+import { Theme } from "theme.slint";
+import { Figures } from "widgets.slint";
+
+// Seconds after midnight.
+export struct Span { start: float, end: float, lane: int, cause: int }
+
+export component Timeline inherits Rectangle {
+    in property <[Span]> spans;
+    in property <[Span]> marks; // what happened, on top of the recordings
+    in property <[string]> lanes;
+    in property <float> position: -1; // seconds after midnight, or below 0
+    in property <image> preview;
+    in property <int> pointed-cause; // of what is under the pointer
+    // The part of the day in view, in seconds.
+    in-out property <float> from: 0;
+    in-out property <float> length: 86400;
+    callback chosen(float);
+    callback hovered(int, float, float); // lane, or -1; time, and how exact it is
+    callback step(int);
+
+    property <length> gutter: 76px;
+    property <length> ruler: 22px;
+    property <length> track: root.lanes.length <= 1 ? 26px : root.lanes.length <= 4 ? 16px : 9px;
+    property <length> span-width: root.width - root.gutter;
+    property <bool> scrubbing: touch.pressed;
+    property <float> pointed: clamp(root.from + touch.mouse-x / root.span-width * root.length, 0, 86399);
+    property <int> pointed-lane: clamp(floor((touch.mouse-y - root.ruler) / root.track), 0, root.lanes.length - 1);
+    // Seconds between two marks, and between two labels.
+    property <float> mark: length > 43200 ? 3600 : length > 14400 ? 1800 : length > 5400 ? 600 : length > 1800 ? 300 : length > 600 ? 60 : length > 180 ? 15 : 5;
+    property <float> labelled: length > 43200 ? 10800 : length > 14400 ? 3600 : length > 5400 ? 1800 : length > 1800 ? 900 : length > 600 ? 300 : length > 180 ? 60 : 15;
+
+    pure function at(seconds: float) -> length { return (seconds - root.from) / root.length * root.span-width; }
+    public function show(length: float, around: float) {
+        root.length = clamp(length, 60, 86400);
+        root.from = clamp(around - root.length / 2, 0, 86400 - root.length);
+    }
+    function zoom(factor: float, x: length) {
+        root.keep = root.from + x / root.span-width * root.length;
+        root.length = clamp(root.length * factor, 60, 86400);
+        root.from = clamp(root.keep - x / root.span-width * root.length, 0, 86400 - root.length);
+    }
+    property <float> keep;
+
+    // Turn the page when the playhead leaves the view.
+    changed position => {
+        if (root.position >= 0 && !touch.has-hover && root.length < 86400
+            && (root.position < root.from || root.position > root.from + root.length * 0.96)) {
+            root.from = clamp(root.position - root.length * 0.08, 0, 86400 - root.length);
+        }
+    }
+
+    height: root.ruler + root.track * max(1, root.lanes.length) + 8px;
+    accessible-role: slider;
+    accessible-label: "Time of day";
+    accessible-value: root.position < 0 ? "none" : Theme.clock(root.position);
+    accessible-action-increment => { root.step(1); }
+    accessible-action-decrement => { root.step(-1); }
+
+    for name[i] in root.lanes: Text {
+        x: 12px;
+        y: root.ruler + i * root.track;
+        width: root.gutter - 16px;
+        height: root.track;
+        text: name;
+        color: touch.has-hover && root.pointed-lane == i ? Theme.text : Theme.text-dim;
+        font-size: root.track < 12px ? 8px : 11px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    area := Rectangle {
+        x: root.gutter;
+        width: root.span-width;
+        clip: true;
+        for name[i] in root.lanes: Rectangle {
+            y: root.ruler + i * root.track + 1px;
+            height: root.track - 2px;
+            background: Theme.canvas;
+        }
+        for i in ceil(root.length / root.mark) + 1: Rectangle {
+            property <float> time: (floor(root.from / root.mark) + i) * root.mark;
+            property <bool> major: mod(self.time, root.labelled) == 0;
+            x: root.at(self.time);
+            y: self.major ? 14px : 18px;
+            width: 1px;
+            height: parent.height - self.y;
+            background: self.major ? Theme.surface-strong : Theme.surface;
+            if self.major && self.time < 86400: Figures {
+                x: 4px;
+                y: -13px;
+                text: Theme.two(floor(parent.time / 3600)) + ":" + Theme.two(mod(floor(parent.time / 60), 60))
+                    + (root.labelled < 60 ? ":" + Theme.two(mod(parent.time, 60)) : "");
+                font-size: 10px;
+                color: Theme.text-faint;
+            }
+        }
+        for span in root.spans: Rectangle {
+            property <bool> seen: span.end > root.from && span.start < root.from + root.length;
+            visible: self.seen;
+            x: max(-4px, root.at(span.start));
+            y: root.ruler + span.lane * root.track + 2px;
+            width: self.seen ? max(2px, min(root.span-width + 4px, root.at(span.end)) - self.x) : 0px;
+            height: root.track - 4px;
+            border-radius: self.width > 6px ? 2px : 0px;
+            background: Theme.cause(span.cause);
+        }
+        for mark in root.marks: Rectangle {
+            visible: mark.end > root.from && mark.start < root.from + root.length;
+            x: max(-4px, root.at(mark.start));
+            y: root.ruler + (mark.lane + 1) * root.track - self.height - 2px;
+            width: self.visible ? max(2px, min(root.span-width + 4px, root.at(mark.end)) - self.x) : 0px;
+            height: round((root.track - 4px) / 2px) * 1px;
+            background: Theme.cause(mark.cause);
+        }
+        if touch.has-hover: Rectangle {
+            x: touch.mouse-x;
+            width: 1px;
+            background: #FFFFFF66;
+        }
+        if root.position >= 0: Rectangle {
+            property <length> place: root.at(root.scrubbing ? root.pointed : root.position);
+            x: self.place - 5px;
+            width: 10px;
+            Rectangle { width: 2px; background: Theme.accent; }
+            Rectangle { y: 12px; width: 10px; height: 10px; border-radius: 5px; background: Theme.accent; border-width: 2px; border-color: Theme.panel; }
+        }
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.chosen(root.pointed); }
+            moved => { root.hovered(root.pointed-lane, root.pointed, 3px / root.span-width * root.length); }
+            changed mouse-x => { if (self.has-hover) { root.hovered(root.pointed-lane, root.pointed, 3px / root.span-width * root.length); } }
+            changed has-hover => { if (!self.has-hover) { root.hovered(-1, 0, 0); } }
+            scroll-event(event) => {
+                if (abs(event.delta-x) > abs(event.delta-y)) {
+                    root.from = clamp(root.from - event.delta-x / root.span-width * root.length, 0, 86400 - root.length);
+                } else {
+                    root.zoom(1 - clamp(event.delta-y / 1px, -60, 60) / 200, self.mouse-x);
+                }
+                return accept;
+            }
+        }
+    }
+
+    if touch.has-hover: tip := Rectangle {
+        property <bool> has-picture: root.preview.width > 0;
+        width: self.has-picture ? 216px : root.pointed-cause > 0 ? 168px : 96px;
+        height: self.has-picture ? 148px : 28px;
+        x: clamp(root.gutter + touch.mouse-x - self.width / 2, 4px, root.width - self.width - 4px);
+        y: -self.height - 4px;
+        background: Theme.panel;
+        border-radius: Theme.radius-small;
+        border-width: 1px;
+        border-color: Theme.surface-strong;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #00000080;
+        VerticalLayout {
+            padding: 4px;
+            if tip.has-picture: Rectangle {
+                background: Theme.letterbox;
+                height: 117px;
+                Image { source: root.preview; width: 100%; height: 100%; image-fit: contain; }
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                Figures { text: Theme.clock(root.pointed); }
+                if root.pointed-cause > 0: Text {
+                    text: Theme.cause-name(root.pointed-cause);
+                    color: Theme.cause(root.pointed-cause);
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

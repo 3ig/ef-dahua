@@ -1,0 +1,282 @@
+// Everything that asks the user something.
+
+import { Theme } from "theme.slint";
+import { Icon, Label, Heading, Figures, IconButton, TextButton, Field, Check } from "widgets.slint";
+
+// Day 0 is an empty field.
+export struct Day { number: int, recorded: bool, selected: bool, today: bool }
+
+export component Panel inherits Rectangle {
+    in property <string> title;
+    in property <length> card-width: 400px;
+    callback closed();
+    background: #050608A6;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+    TouchArea { // keeps clicks and scrolling from what is behind
+        scroll-event(event) => { return accept; }
+    }
+    Rectangle {
+        width: root.card-width;
+        height: content.preferred-height;
+        background: Theme.panel;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.surface-strong;
+        drop-shadow-blur: 40px;
+        drop-shadow-offset-y: 12px;
+        drop-shadow-color: #000000A0;
+        content := VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            HorizontalLayout {
+                Text { text: root.title; color: Theme.text; font-size: 17px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; min-width: 0px; }
+                IconButton { icon: @image-url("icons/close.svg"); name: "Close"; icon-size: 16px; clicked => { root.closed(); } }
+            }
+            @children
+        }
+    }
+}
+
+component Message inherits Text {
+    color: #F87171;
+    font-size: 13px;
+    wrap: word-wrap;
+}
+
+component Buttons inherits HorizontalLayout {
+    in property <string> action;
+    in property <bool> danger;
+    callback cancelled();
+    callback accepted();
+    padding-top: 4px;
+    spacing: 8px;
+    alignment: end;
+    TextButton { text: "Cancel"; clicked => { root.cancelled(); } }
+    TextButton { text: root.action; primary: !root.danger; danger: root.danger; clicked => { root.accepted(); } }
+}
+
+component Named inherits VerticalLayout {
+    in property <string> name;
+    spacing: 6px;
+    Label { text: root.name; }
+    @children
+}
+
+export component AddDialog inherits Panel {
+    in property <string> message;
+    callback add(string, string, string, string, string, bool);
+    title: "Add device";
+    init => { address.focus(); }
+    function submit() { root.add(name.text, address.text, port.text, user.text, password.text, keep.checked); }
+    Named { name: "Serial number, or IP address"; address := Field { label: "Serial number, or IP address"; figures: true; accepted => { root.submit(); } } }
+    HorizontalLayout {
+        spacing: 12px;
+        Named { name: "Name"; horizontal-stretch: 1; name := Field { label: "Name"; placeholder: "Optional"; accepted => { root.submit(); } } }
+        Named { name: "Port"; width: 110px; port := Field { label: "Port"; placeholder: "Usual"; figures: true; accepted => { root.submit(); } } }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        Named { name: "User name on the device"; width: 174px; user := Field { label: "User name"; text: "admin"; accepted => { root.submit(); } } }
+        Named { name: "Password"; width: 174px; password := Field { label: "Password"; secret: true; accepted => { root.submit(); } } }
+    }
+    keep := Check { text: "Remember the password in the system keychain"; checked: true; }
+    if root.message != "": Message { text: root.message; }
+    Buttons { action: "Add and connect"; cancelled => { root.closed(); } accepted => { root.submit(); } }
+}
+
+export component PasswordDialog inherits Panel {
+    in property <string> device;
+    in property <string> message;
+    callback entered(string, bool);
+    title: "Password for " + root.device;
+    init => { secret.focus(); }
+    if root.message != "": Message { text: root.message; }
+    secret := Field { label: "Password"; secret: true; accepted => { root.entered(self.text, keep.checked); } }
+    keep := Check { text: "Remember the password in the system keychain"; checked: true; }
+    Buttons { action: "Connect"; cancelled => { root.closed(); } accepted => { root.entered(secret.text, keep.checked); } }
+}
+
+export component RemoveDialog inherits Panel {
+    in property <string> device;
+    callback remove();
+    title: "Remove " + root.device + "?";
+    Label { text: "It leaves this list, and its saved password is deleted. Nothing changes on the device."; font-size: 13px; wrap: word-wrap; }
+    Buttons { action: "Remove"; danger: true; cancelled => { root.closed(); } accepted => { root.remove(); } }
+}
+
+export component OlderDialog inherits Panel {
+    in property <string> camera;
+    callback accepted();
+    title: "Did " + root.camera + " stay still?";
+    Label { text: "The recorder accepted three forms of the command to move, but the camera did not report a new position."; font-size: 13px; wrap: word-wrap; }
+    Label { text: "An older command may work. Somebody reported that a wrong form of it once restarted a recorder. This app sends the form that was reported to work."; font-size: 13px; wrap: word-wrap; }
+    Buttons { action: "Use the older command"; cancelled => { root.closed(); } accepted => { root.accepted(); } }
+}
+
+export enum UpdateState { idle, checking, latest, available, installing, ready, failed }
+
+export component AboutDialog inherits Panel {
+    in property <string> version;
+    in property <UpdateState> state;
+    in property <string> new-version;
+    in property <bool> installable;
+    in property <string> note;
+    in property <float> part;
+    in property <bool> automatic;
+    callback look();
+    callback install();
+    callback open-page();
+    callback restart();
+    callback change-automatic(bool);
+    title: "ef-dahua";
+    Label {
+        text: "Version " + root.version + ". Free software under the GNU GPL, version 3 or later. Not made or endorsed by Dahua.";
+        font-size: 13px;
+        wrap: word-wrap;
+    }
+    if root.state == UpdateState.latest: Label { text: "This is the newest version."; font-size: 13px; }
+    if root.state == UpdateState.checking: Label { text: "Looking for a new version…"; font-size: 13px; }
+    if root.state == UpdateState.available: Text { text: "Version " + root.new-version + " is available."; color: Theme.text; font-size: 13px; font-weight: 600; }
+    if root.state == UpdateState.available && !root.installable: Label { text: "This copy of the app cannot replace itself. Install the new version the same way as this one."; font-size: 13px; wrap: word-wrap; }
+    if root.state == UpdateState.installing: Label { text: "Installing version " + root.new-version; font-size: 13px; }
+    if root.state == UpdateState.installing: Rectangle {
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.surface;
+        Rectangle { x: 0px; width: parent.width * clamp(root.part, 0, 1); border-radius: 2px; background: Theme.accent; }
+    }
+    if root.state == UpdateState.ready: Text { text: "Version " + root.new-version + " is installed. Restart the app to use it."; color: Theme.text; font-size: 13px; wrap: word-wrap; }
+    if root.state == UpdateState.failed: Message { text: root.note; }
+    Check { text: "Look for new versions every day"; checked: root.automatic; toggled => { root.change-automatic(self.checked); } }
+    HorizontalLayout {
+        padding-top: 4px;
+        spacing: 8px;
+        alignment: end;
+        if root.new-version != "": TextButton { text: "What's new"; clicked => { root.open-page(); } }
+        if root.installable && (root.state == UpdateState.available || (root.state == UpdateState.failed && root.new-version != "")): TextButton { text: "Install"; primary: true; clicked => { root.install(); } }
+        if root.state == UpdateState.ready: TextButton { text: "Restart"; primary: true; clicked => { root.restart(); } }
+        if root.state == UpdateState.idle || root.state == UpdateState.latest || (root.state == UpdateState.failed && root.new-version == ""): TextButton { text: "Look now"; clicked => { root.look(); } }
+    }
+}
+
+component DayField inherits Rectangle {
+    in property <Day> day;
+    callback clicked();
+    border-radius: Theme.radius-small;
+    background: day.selected ? Theme.accent : touch.has-hover ? Theme.surface-strong : day.recorded ? Theme.surface : transparent;
+    border-width: day.today && !day.selected ? 1px : 0px;
+    border-color: Theme.accent;
+    accessible-role: button;
+    accessible-label: day.number + (day.recorded ? ", has recordings" : "");
+    accessible-action-default => { root.clicked(); }
+    Figures {
+        text: day.number;
+        font-size: 13px;
+        color: day.selected ? white : day.recorded ? Theme.text : Theme.text-faint;
+    }
+    if day.recorded: Rectangle {
+        y: parent.height - 7px;
+        width: 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: day.selected ? white : Theme.accent;
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component CalendarDialog inherits Panel {
+    in property <string> month;
+    in property <string> note;
+    in property <[Day]> days;
+    callback move(int);
+    callback choose(int);
+    title: "Choose a day";
+    card-width: 356px;
+    property <length> column: 316px / 7;
+    HorizontalLayout {
+        IconButton { icon: @image-url("icons/left.svg"); tip: "Previous month"; clicked => { root.move(-1); } }
+        Text { text: root.month; color: Theme.text; font-size: 14px; font-weight: 600; horizontal-stretch: 1; horizontal-alignment: center; vertical-alignment: center; }
+        IconButton { icon: @image-url("icons/right.svg"); tip: "Next month"; clicked => { root.move(1); } }
+    }
+    VerticalLayout {
+        HorizontalLayout {
+            height: 24px;
+            for name in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]: Label { text: name; font-size: 11px; width: root.column; horizontal-alignment: center; }
+        }
+        for week in 6: HorizontalLayout {
+            for weekday in 7: Rectangle {
+                property <Day> day: root.days[week * 7 + weekday];
+                width: root.column;
+                height: 40px;
+                if self.day.number > 0: DayField {
+                    width: parent.width - 4px;
+                    height: 36px;
+                    day: parent.day;
+                    clicked => { root.choose(parent.day.number); }
+                }
+            }
+        }
+    }
+    Label { text: root.note; }
+}
+
+export component ClipDialog inherits Panel {
+    in property <string> about;
+    in property <string> from;
+    in property <string> to;
+    in property <string> folder;
+    in property <string> message;
+    callback save(string, string, string);
+    title: "Save clip";
+    init => { from.focus(); }
+    function submit() { root.save(from.text, to.text, folder.text); }
+    Label { text: root.about; font-size: 13px; wrap: word-wrap; }
+    HorizontalLayout {
+        spacing: 12px;
+        Named { name: "From"; from := Field { label: "From"; text: root.from; figures: true; accepted => { root.submit(); } } }
+        Named { name: "To"; to := Field { label: "To"; text: root.to; figures: true; accepted => { root.submit(); } } }
+    }
+    Named { name: "Folder"; folder := Field { label: "Folder"; text: root.folder; accepted => { root.submit(); } } }
+    Label { text: "MP4 in the original quality, without sound. Takes at least a quarter of the clip's length."; wrap: word-wrap; }
+    if root.message != "": Message { text: root.message; }
+    Buttons { action: "Save"; cancelled => { root.closed(); } accepted => { root.submit(); } }
+}
+
+export component KeysDialog inherits Panel {
+    title: "Keyboard shortcuts";
+    card-width: 420px;
+    VerticalLayout {
+        for row in [
+            { key: "0", does: "Grid that fits all cameras" },
+            { key: "1 – 4", does: "Grid of 1, 2×2, 3×3 or 4×4" },
+            { key: "5  6", does: "One large camera with 5 or 7 small ones" },
+            { key: "Space", does: "Play or pause" },
+            { key: "←  →", does: "5 seconds back or forward; one picture when paused" },
+            { key: "←  →", does: "In live view: previous or next camera" },
+            { key: "Enter", does: "Enlarge the chosen camera" },
+            { key: "F", does: "Only the video, on the full screen" },
+            { key: "M", does: "Listen to the chosen camera, or mute it" },
+            { key: "Q", does: "In live view: main stream (HD) or substream (SD)" },
+            { key: "S", does: "Save a snapshot of the chosen camera" },
+            { key: "B", does: "Show or hide the sidebar" },
+            { key: "Esc", does: "Back" },
+        ]: HorizontalLayout {
+            height: 30px;
+            spacing: 14px;
+            VerticalLayout {
+                alignment: center;
+                width: 74px;
+                Rectangle {
+                    height: 22px;
+                    border-radius: 4px;
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.surface-strong;
+                    Text { text: row.key; color: Theme.text; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+                }
+            }
+            Label { text: row.does; font-size: 13px; horizontal-stretch: 1; }
+        }
+    }
+}
