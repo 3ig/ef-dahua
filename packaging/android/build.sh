@@ -11,8 +11,9 @@ source=$PWD/packaging/android/app/src
 rm -rf "$source/main/jniLibs" "$source/release/assets"
 # For Slint, which otherwise looks for the oldest version that the app runs on.
 export ANDROID_JAR=$ANDROID_HOME/platforms/android-36/android.jar
-# There is no ready-made Skia for 32 bits. Its build looks for this name.
-export ANDROID_NDK=$ANDROID_NDK_ROOT
+# The build of Skia for 32 bits, for which there is no ready-made one, and cargo-ndk
+# look for other names. On GitHub's computers those lead to an older NDK.
+export ANDROID_NDK=$ANDROID_NDK_ROOT ANDROID_NDK_HOME=$ANDROID_NDK_ROOT
 options=(--locked -p dh-android)
 abis="${ABIS:-arm64-v8a}"
 if [ "$kind" = release ]; then
