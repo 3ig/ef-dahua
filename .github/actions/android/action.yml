@@ -30,3 +30,12 @@ runs:
         for abi in arm64-v8a armeabi-v7a; do
           [ -d "target/ffmpeg-$abi" ] || packaging/android/ffmpeg.sh "$abi"
         done
+    # Before the long build, and more than once: the server of the libraries refuses
+    # GitHub's computers when too many of them ask.
+    - shell: bash
+      run: |
+        for pause in 30 60 120 240 0; do
+          gradle --quiet -p packaging/android help -Pversion=1.0.0 > /dev/null && exit
+          sleep $pause
+        done
+        exit 1
