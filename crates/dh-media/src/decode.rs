@@ -61,7 +61,11 @@ impl VideoDecoder {
             scalers: Vec::new(),
             shape: None,
             // Phones and TVs are much slower than computers.
-            quick: cfg!(target_os = "android"),
+            // Not for other processors: see the test of the quick way.
+            quick: cfg!(all(
+                target_os = "android",
+                any(target_arch = "aarch64", target_arch = "arm")
+            )),
         })
     }
 
@@ -318,7 +322,13 @@ pub(crate) mod tests {
         off as f32 / 64.0 / a.len() as f32
     }
 
+    /// Only the Android app uses the quick way, on ARM processors. The FFmpeg that is
+    /// built for Macs with Intel processors makes wrong pictures with it.
     #[test]
+    #[cfg_attr(
+        not(any(target_arch = "aarch64", target_arch = "arm")),
+        ignore = "only used on ARM"
+    )]
     fn the_quick_way_looks_the_same() {
         let data = include_bytes!("../tests/data/synthetic.h264");
         let last = |quick: bool, size: (u32, u32)| {
