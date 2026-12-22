@@ -15,7 +15,8 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 use crate::engine::CONNECT_TIMEOUT;
-use crate::{on_ui, open, refusal, App};
+use crate::system::open;
+use crate::{on_ui, refusal, App};
 
 /// How long a tunnel is kept after its last use. A page that is still being
 /// looked at uses it more often than that.

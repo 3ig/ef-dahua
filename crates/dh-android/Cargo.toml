@@ -1,0 +1,17 @@
+[package]
+name = "dh-android"
+description = "Android app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+dh-app.workspace = true
+dh-store.workspace = true
+jni.workspace = true
+slint = { workspace = true, features = ["backend-android-activity-06"] }

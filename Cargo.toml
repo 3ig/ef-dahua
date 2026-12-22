@@ -15,9 +15,14 @@ thiserror = "2"
 tokio = { version = "1", features = ["net", "io-util", "rt-multi-thread", "macros", "sync", "time"] }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
-slint = { version = "~1.19", features = ["unstable-winit-030"] }
+slint = "~1.19"
 slint-build = "~1.19"
+# Where the controls are, for the arrows of a remote control. Slint does not promise to keep this.
+i-slint-core = { version = "~1.19", default-features = false }
 cpal = "0.16"
+# Android's video decoders, and the graphics processor.
+ndk = { version = "0.9", default-features = false, features = ["media", "api-level-26"] }
+glow = "0.18"
 image = { version = "0.25", default-features = false, features = ["png"] }
 security-framework = "3"
 serde = { version = "1", features = ["derive"] }
@@ -36,9 +41,13 @@ rpassword = "7"
 directories = "6"
 ffmpeg-next = { version = "8", default-features = false, features = ["codec", "format", "software-scaling"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
+keyring-core = "1.1"
+android-native-keyring-store = "2"
+jni = "0.21"
 self_update = { version = "1.4", default-features = false, features = ["github", "ureq", "rustls", "archive-tar", "compression-tar-gz", "archive-zip", "compression-zip-deflate", "checksums"] }
 tempfile = "3"
 dh-proto = { path = "crates/dh-proto" }
+dh-app = { path = "crates/dh-app" }
 dh-client = { path = "crates/dh-client" }
 dh-media = { path = "crates/dh-media" }
 dh-store = { path = "crates/dh-store" }

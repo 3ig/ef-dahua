@@ -179,6 +179,32 @@ fn replaces_the_files_of_a_folder() {
 }
 
 #[test]
+fn downloads_an_android_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("update.apk");
+    let updater = |digest| {
+        let name = "ef-dahua-0.2.0-android.apk";
+        let server = github(Some("0.2.0"), name, b"new".to_vec(), digest);
+        Updater::new(Installed::Package(package.clone()), "0.1.0").for_test(&server)
+    };
+    let error = updater(None).install(|_| {}).unwrap_err();
+    assert!(matches!(error, Error::NoDigest), "{error}");
+    let error = updater(digest(b"else")).install(|_| {}).unwrap_err();
+    assert!(matches!(error, Error::Damaged), "{error}");
+    assert!(!package.exists());
+
+    let updater = updater(digest(b"new"));
+    assert!(updater.check().unwrap().unwrap().installable);
+    updater.install(|_| {}).unwrap();
+    assert_eq!(fs::read(&package).unwrap(), b"new");
+    // The second time it is there already.
+    let again = |_| panic!("downloaded again");
+    updater.install(again).unwrap();
+    updater.clean_up();
+    assert!(!package.exists());
+}
+
+#[test]
 fn refuses_files_that_are_not_what_was_published() {
     let tar = tar(&[("ef-dahua.AppImage", "new")]);
     let zip = zip(&[

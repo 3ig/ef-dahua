@@ -57,9 +57,39 @@ jobs:
           path: dist/ef-dahua-*.*
           if-no-files-found: error
 
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120 # Skia is built from source for 32 bits
+    steps:
+      - uses: actions/checkout@v4
+      - name: There is a key for signing
+        if: github.ref_type == 'tag'
+        env:
+          KEY: ${{ secrets.ANDROID_KEY }}
+        run: '[ -n "$KEY" ] || { echo "See packaging/android/README.md"; exit 1; }'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/android
+      - run: packaging/android/build.sh release
+      # Only this step sees the key. Nothing that others have written runs in it.
+      - name: Sign
+        env:
+          ANDROID_KEY: ${{ secrets.ANDROID_KEY }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          [ -n "$ANDROID_KEY" ] || { echo "Not signed: there is no key"; exit 0; }
+          export KEY="$RUNNER_TEMP/key.p12"
+          trap 'rm -f "$KEY"' EXIT
+          (umask 077 && base64 -d <<< "$ANDROID_KEY" > "$KEY")
+          packaging/android/sign.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/ef-dahua-*.apk
+          if-no-files-found: error
+
   release:
     if: github.ref_type == 'tag'
-    needs: build
+    needs: [build, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write

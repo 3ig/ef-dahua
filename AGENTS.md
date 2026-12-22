@@ -1,6 +1,7 @@
 # Instructions for coding agents
 
-ef-dahua is a desktop client for Dahua cameras and recorders: Rust, Slint, FFmpeg.
+ef-dahua is a client for Dahua cameras and recorders, for desktops and Android: Rust,
+Slint, FFmpeg.
 [README.md](README.md) says what it does and lists the crates.
 
 ## Clean room: read this first
@@ -35,10 +36,15 @@ plays a recording without a device.
 - `dh-proto` does no input or output. Everything it parses comes from the network: check
   every length, never panic, and add a test for damaged input.
 - `dh-client/tests/simulated.rs` has a simulated device. Add what your change needs.
-- `dh-app/src/engine.rs` runs beside the window and talks to the device; `main.rs` owns
+- `dh-app/src/engine.rs` runs beside the window and talks to the device; `lib.rs` owns
   the window. They talk through channels. Never block the window's thread.
 - `dh-app/ui/*.slint` is the window. Colours and sizes come from `theme.slint`, controls
   from `widgets.slint`. Every control needs an accessible name and works by keyboard.
+- `dh-android` and `packaging/android` make the Android app from the same window.
+  `system.rs` is the way to its Java code, `hardware.rs` decodes video there, and
+  `focus.rs` moves the focus with a remote control. After changing them, run
+  `packaging/android/check.sh`, and look at a phone and a TV: `MainActivity` takes the
+  debug options `SIMULATOR_PORT`, `SIMULATOR_PASSWORD` and `UPDATE_SERVER` as extras.
 - `dh-update` replaces the installed app. Its tests cover each kind of installation;
   packaging scripts and file names in `packaging/` must keep matching it.
 
@@ -67,6 +73,7 @@ scenes only.
 ## Releases
 
 1. Set the version in `Cargo.toml` and add its section to `CHANGELOG.md`.
+   Each part of the version must stay below 100, for Android.
 2. Push the tag `vVERSION`. The release workflow builds every platform and makes a draft.
 3. A person tries the files, then publishes the draft. Installed copies offer it from then
    on, so do not publish on your own.

@@ -37,7 +37,35 @@ export component CameraTile inherits Rectangle {
     callback steer(int, int); // as in `PtzController`; a motion below 0 stops
     callback preset(int);
     property <bool> movable: root.live && (camera.pan || camera.tilt || camera.zoom || camera.focus);
-    property <bool> steering;
+    in property <bool> steering; // its controls are open
+    in property <bool> acting; // on a TV: the bar with its buttons has the focus
+    in property <bool> dimmed; // it is chosen, but the focus is elsewhere
+    callback more-controls(); // of those that move the camera
+    callback released(); // the focus, by the enlarged picture
+    // On a TV the arrows move an enlarged picture.
+    property <bool> exploring;
+    function stop-exploring() {
+        if (root.exploring) { root.exploring = false; root.enlarge(1, 0.5, 0.5); }
+    }
+    callback toggle-steering();
+    // On a touchscreen a tap shows the controls, for a while.
+    property <bool> tapped;
+    // A second tap now enlarges. Slint misses it inside a list that scrolls.
+    property <bool> again;
+    Timer {
+        interval: 400ms;
+        running: root.again;
+        triggered => { root.again = false; }
+    }
+    property <int> finger;
+    property <bool> dragged;
+    // One of two fingers is gone. The other one is then reported as a new touch.
+    property <bool> lifting;
+    Timer {
+        interval: 200ms;
+        running: root.lifting;
+        triggered => { root.lifting = false; }
+    }
 
     // Enlargement by the user, and the point in the middle of the view.
     property <float> zoom: 1;
@@ -45,11 +73,29 @@ export component CameraTile inherits Rectangle {
     property <float> centre-y: 0.5;
     property <float> pressed-x;
     property <float> pressed-y;
-    property <bool> hovered: touch.has-hover;
+    property <bool> hovered: Theme.touch ? (root.tapped || root.steering) && root.width >= 190px : touch.has-hover || root.acting || (Theme.tv && root.steering);
+    changed expanded => {
+        root.tapped = false;
+        root.stop-exploring();
+        // There, a finger moves the list of cameras.
+        if (Theme.touch && !root.expanded && root.zoom > 1) { root.enlarge(1, 0.5, 0.5); }
+    }
+    Timer {
+        interval: 5s;
+        running: root.tapped && !root.steering;
+        triggered => { root.tapped = false; }
+    }
 
+    // The picture leaves a part of the tile black. These are its parts of the tile.
+    property <float> shape: root.picture.width > 0 && root.width > 0px ? root.picture.width / root.picture.height * (root.height / root.width) : 1;
+    property <float> wide: min(1, root.shape);
+    property <float> high: min(1, 1 / max(0.01, root.shape));
+
+    // How far from the middle one can look, so that no more than needed is black.
+    pure function reach(part: float) -> float { return max(0, part / 2 - 0.5 / root.zoom); }
     function look(x: float, y: float) {
-        root.centre-x = clamp(x, 0.5 / root.zoom, 1 - 0.5 / root.zoom);
-        root.centre-y = clamp(y, 0.5 / root.zoom, 1 - 0.5 / root.zoom);
+        root.centre-x = clamp(x, 0.5 - root.reach(root.wide), 0.5 + root.reach(root.wide));
+        root.centre-y = clamp(y, 0.5 - root.reach(root.high), 0.5 + root.reach(root.high));
     }
     // Enlarge so that what is at a point of the tile stays there.
     function enlarge(to: float, at-x: float, at-y: float) {
@@ -67,180 +113,249 @@ export component CameraTile inherits Rectangle {
     accessible-label: camera.title + (camera.state == TileState.playing ? "" : ": " + state-text.text + " " + camera.note);
     accessible-action-default => { root.selected(); }
 
-    touch := TouchArea {
-        mouse-cursor: root.zoom > 1 ? (self.pressed ? grabbing : grab) : default;
-        clicked => { root.selected(); }
-        double-clicked => { root.expand(); }
-        scroll-event(event) => {
-            if (event.modifiers.shift || event.delta-y == 0px) { return reject; }
-            root.enlarge(root.zoom * (1 + clamp(event.delta-y / 1px, -60, 60) / 200), self.mouse-x / self.width, self.mouse-y / self.height);
-            return accept;
+    ScaleRotateGestureHandler {
+        property <float> before;
+        started => {
+            self.before = root.zoom;
+            // In parts of the picture, because the tile may be changing.
+            root.pressed-x = clamp((root.centre-x + (self.center.x / self.width - 0.5) / root.zoom - 0.5) / root.wide, -0.5, 0.5);
+            root.pressed-y = clamp((root.centre-y + (self.center.y / self.height - 0.5) / root.zoom - 0.5) / root.high, -0.5, 0.5);
+            if (!root.expanded) { root.expand(); }
         }
-        changed pressed => {
-            root.pressed-x = root.centre-x;
-            root.pressed-y = root.centre-y;
+        updated => {
+            // What was between the fingers stays there.
+            root.zoom = clamp(self.before * self.scale, 1, 8);
+            root.look(0.5 + root.pressed-x * root.wide - (self.center.x / self.width - 0.5) / root.zoom, 0.5 + root.pressed-y * root.high - (self.center.y / self.height - 0.5) / root.zoom);
         }
-        moved => {
-            if (root.zoom > 1) {
-                root.look(root.pressed-x - (self.mouse-x - self.pressed-x) / root.width / root.zoom,
-                    root.pressed-y - (self.mouse-y - self.pressed-y) / root.height / root.zoom);
-            }
-        }
-
-        Image {
-            width: root.width * root.zoom;
-            height: root.height * root.zoom;
-            x: root.width * (0.5 - root.centre-x * root.zoom);
-            y: root.height * (0.5 - root.centre-y * root.zoom);
-            source: root.picture;
-            image-fit: contain;
-        }
-
-        if camera.state != TileState.playing: Rectangle {
-            background: root.picture.width > 0 ? #050608B0 : transparent;
-        }
-        VerticalLayout {
-            visible: camera.state != TileState.playing;
-            alignment: center;
-            spacing: 6px;
-            padding: 16px;
-            if camera.state == TileState.loading || camera.state == TileState.retry: HorizontalLayout {
-                alignment: center;
-                Spinner { }
-            }
-            if camera.state != TileState.loading && camera.state != TileState.retry: HorizontalLayout {
-                alignment: center;
-                Icon {
-                    size: 26px;
-                    source: camera.state == TileState.problem ? @image-url("icons/warning.svg")
-                        : camera.state == TileState.idle ? @image-url("icons/idle.svg") : @image-url("icons/no-signal.svg");
-                    color: camera.state == TileState.problem ? Theme.event : Theme.offline;
+        ended => { root.lifting = true; root.zoomed(root.zoom); }
+        cancelled => { root.zoomed(root.zoom); }
+        touch := TouchArea {
+            mouse-cursor: root.zoom > 1 ? (self.pressed ? grabbing : grab) : default;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) {
+                    root.finger = event.touch-finger-id;
+                    root.dragged = root.lifting;
+                } else if (event.kind == PointerEventKind.up && event.touch-finger-id != root.finger) {
+                    // A second finger has come, which ends the touch of the first.
+                    root.again = false;
+                } else if (Theme.touch && event.kind == PointerEventKind.up && !root.dragged) {
+                    root.selected();
+                    root.tapped = !root.tapped;
+                    if (root.again) { root.expand(); }
+                    root.again = !root.again;
                 }
             }
-            state-text := Text {
-                text: camera.state == TileState.loading ? (root.live ? "Connecting" : "Loading")
-                    : camera.state == TileState.retry ? "Reconnecting"
-                    : camera.state == TileState.no-signal ? "No signal"
-                    : camera.state == TileState.problem ? "Not available"
-                    : camera.note;
-                color: Theme.text;
-                font-size: 13px;
-                font-weight: 500;
-                horizontal-alignment: center;
-                wrap: word-wrap;
+            clicked => {
+                if (!Theme.touch) { root.selected(); }
             }
-            if camera.note != "" && camera.state != TileState.idle: Text {
-                text: camera.note;
-                color: Theme.text-dim;
-                font-size: 12px;
-                horizontal-alignment: center;
-                wrap: word-wrap;
+            double-clicked => { if (!Theme.touch) { root.expand(); } }
+            scroll-event(event) => {
+                if (event.modifiers.shift || event.delta-y == 0px) { return reject; }
+                root.enlarge(root.zoom * (1 + clamp(event.delta-y / 1px, -60, 60) / 200), self.mouse-x / self.width, self.mouse-y / self.height);
+                return accept;
             }
-        }
+            changed pressed => {
+                root.pressed-x = root.centre-x;
+                root.pressed-y = root.centre-y;
+            }
+            moved => {
+                if (abs(self.mouse-x - self.pressed-x) > 8px || abs(self.mouse-y - self.pressed-y) > 8px) { root.dragged = true; }
+                if (root.zoom > 1) {
+                    root.look(root.pressed-x - (self.mouse-x - self.pressed-x) / root.width / root.zoom,
+                        root.pressed-y - (self.mouse-y - self.pressed-y) / root.height / root.zoom);
+                }
+            }
 
-        // Name and state, always there.
-        Rectangle {
-            x: 8px;
-            y: 8px;
-            width: pill.preferred-width;
-            height: 22px;
-            border-radius: 11px;
-            background: #0B0D1099;
-            pill := HorizontalLayout {
-                padding-left: 9px;
-                padding-right: 10px;
+            Image {
+                width: root.width * root.zoom;
+                height: root.height * root.zoom;
+                x: root.width * (0.5 - root.centre-x * root.zoom);
+                y: root.height * (0.5 - root.centre-y * root.zoom);
+                source: root.picture;
+                image-fit: contain;
+            }
+
+            if camera.state != TileState.playing: Rectangle {
+                background: root.picture.width > 0 ? #050608B0 : transparent;
+            }
+            VerticalLayout {
+                visible: camera.state != TileState.playing;
+                alignment: center;
                 spacing: 6px;
-                if root.live: VerticalLayout {
+                padding: 16px;
+                if camera.state == TileState.loading || camera.state == TileState.retry: HorizontalLayout {
                     alignment: center;
-                    Dot {
-                        tint: camera.state == TileState.playing ? Theme.live : Theme.offline;
-                        pulsing: camera.state == TileState.playing;
+                    Spinner { }
+                }
+                if camera.state != TileState.loading && camera.state != TileState.retry: HorizontalLayout {
+                    alignment: center;
+                    Icon {
+                        size: 26px;
+                        source: camera.state == TileState.problem ? @image-url("icons/warning.svg")
+                            : camera.state == TileState.idle ? @image-url("icons/idle.svg") : @image-url("icons/no-signal.svg");
+                        color: camera.state == TileState.problem ? Theme.event : Theme.offline;
                     }
                 }
-                Text { text: camera.title; color: white; font-size: 12px; font-weight: 500; vertical-alignment: center; }
-                if root.live && camera.state == TileState.playing: Text {
-                    text: "LIVE";
-                    color: #FFB4B4;
-                    font-size: 10px;
-                    font-weight: 700;
-                    vertical-alignment: center;
+                state-text := Text {
+                    text: camera.state == TileState.loading ? (root.live ? "Connecting" : "Loading")
+                        : camera.state == TileState.retry ? "Reconnecting"
+                        : camera.state == TileState.no-signal ? "No signal"
+                        : camera.state == TileState.problem ? "Not available"
+                        : camera.note;
+                    color: Theme.text;
+                    font-size: Theme.font(13px);
+                    font-weight: 500;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                if camera.note != "" && camera.state != TileState.idle: Text {
+                    text: camera.note;
+                    color: Theme.text-dim;
+                    font-size: Theme.font(12px);
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
                 }
             }
-        }
-        if root.zoom > 1: Rectangle {
-            x: parent.width - self.width - 8px;
-            y: 8px;
-            width: factor.preferred-width + 18px;
-            height: 22px;
-            border-radius: 11px;
-            background: #0B0D1099;
-            factor := Figures { text: round(root.zoom * 10) / 10 + "×"; }
-        }
 
-        // Controls, only while the pointer is here.
-        Rectangle {
-            y: parent.height - self.height;
-            height: 44px;
-            background: Theme.glass;
-            opacity: root.hovered ? 1 : 0;
-            visible: self.opacity > 0;
-            animate opacity { duration: Theme.fast; }
-            HorizontalLayout {
-                padding: 6px;
-                padding-left: 12px;
-                spacing: 4px;
-                Figures {
-                    text: root.width > 380px ? camera.stats : "";
-                    color: Theme.text-dim;
-                    font-size: 11px;
-                    horizontal-stretch: 1;
-                    min-width: 0px;
-                    overflow: elide;
-                }
-                IconButton {
-                    icon: @image-url("icons/snapshot.svg");
-                    tip: "Save snapshot";
-                    key: root.camera.selected ? "S" : "";
-                    enabled: root.picture.width > 0;
-                    clicked => { root.snapshot(); }
-                }
-                IconButton {
-                    icon: @image-url("icons/zoom.svg");
-                    tip: root.zoom > 1 ? "Reset zoom" : "Zoom in (or scroll)";
-                    active: root.zoom > 1;
-                    clicked => { root.enlarge(root.zoom > 1 ? 1 : 2, 0.5, 0.5); }
-                }
-                if root.movable: IconButton {
-                    icon: @image-url("icons/move.svg");
-                    tip: "Move the camera";
-                    active: root.steering;
-                    clicked => {
-                        root.steering = !root.steering;
-                        root.steer(-1, 0);
-                        root.selected();
-                        // The controls need some room.
-                        if (root.steering && !root.expanded && (root.height < 240px || root.width < 380px)) { root.expand(); }
+            // Name and state, always there.
+            Rectangle {
+                x: 8px;
+                y: 8px;
+                width: pill.preferred-width;
+                height: 22px;
+                border-radius: 11px;
+                background: #0B0D1099;
+                pill := HorizontalLayout {
+                    padding-left: 9px;
+                    padding-right: 10px;
+                    spacing: 6px;
+                    if root.live: VerticalLayout {
+                        alignment: center;
+                        Dot {
+                            tint: camera.state == TileState.playing ? Theme.live : Theme.offline;
+                            pulsing: camera.state == TileState.playing;
+                        }
+                    }
+                    Text { text: camera.title; color: white; font-size: Theme.font(12px); font-weight: 500; vertical-alignment: center; }
+                    if root.live && camera.state == TileState.playing: Text {
+                        text: "LIVE";
+                        color: #FFB4B4;
+                        font-size: Theme.font(10px);
+                        font-weight: 700;
+                        vertical-alignment: center;
                     }
                 }
-                if camera.sound: IconButton {
-                    icon: root.audible ? @image-url("icons/sound.svg") : @image-url("icons/muted.svg");
-                    tip: root.audible ? "Mute" : "Listen";
-                    key: root.camera.selected ? "M" : "";
-                    active: root.audible;
-                    clicked => { root.toggle-sound(); }
-                }
-                IconButton {
-                    icon: root.expanded ? @image-url("icons/shrink.svg") : @image-url("icons/expand.svg");
-                    tip: root.expanded ? "Back to the grid" : "Enlarge (or double-click)";
-                    key: root.expanded ? "Esc" : "";
-                    clicked => { root.expand(); }
+            }
+            if root.zoom > 1: Rectangle {
+                x: parent.width - self.width - 8px;
+                y: 8px;
+                width: factor.preferred-width + 18px;
+                height: 22px;
+                border-radius: 11px;
+                background: #0B0D1099;
+                factor := Figures { text: round(root.zoom * 10) / 10 + "×"; }
+            }
+
+            // Controls, only while the pointer is here.
+            Rectangle {
+                y: parent.height - self.height;
+                height: Theme.control + 12px;
+                background: Theme.glass;
+                opacity: root.hovered ? 1 : 0;
+                // At once, so that the focus can go there.
+                visible: root.hovered || self.opacity > 0;
+                accessible-role: groupbox;
+                accessible-label: "Controls of " + camera.title;
+                animate opacity { duration: Theme.fast; }
+                HorizontalLayout {
+                    padding: 6px;
+                    padding-left: Theme.touch && root.width <= 380px ? 0px : 12px;
+                    padding-right: Theme.touch ? 0px : 6px;
+                    spacing: Theme.touch ? 0px : 4px;
+                    Figures {
+                        text: root.width > 380px ? camera.stats : "";
+                        color: Theme.text-dim;
+                        font-size: Theme.font(11px);
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        overflow: elide;
+                    }
+                    IconButton {
+                        icon: @image-url("icons/snapshot.svg");
+                        tip: "Save snapshot";
+                        key: root.camera.selected ? "S" : "";
+                        enabled: root.picture.width > 0;
+                        clicked => { root.snapshot(); }
+                    }
+                    if !Theme.touch: IconButton { // fingers do it on the picture
+                        icon: @image-url("icons/zoom.svg");
+                        tip: root.zoom > 1 ? "Reset zoom" : Theme.tv ? "Zoom in" : "Zoom in (or scroll)";
+                        active: root.zoom > 1;
+                        clicked => {
+                            root.enlarge(root.zoom > 1 ? 1 : 2, 0.5, 0.5);
+                            if (Theme.tv) { root.exploring = true; explorer.focus(); }
+                        }
+                    }
+                    if root.movable: IconButton {
+                        icon: @image-url("icons/move.svg");
+                        tip: "Move the camera";
+                        active: root.steering;
+                        clicked => {
+                            // The controls need some room.
+                            if (!root.steering && !root.expanded && (root.height < (Theme.touch ? 320px : 240px) || root.width < 380px)) { root.expand(); }
+                            root.toggle-steering();
+                            root.selected();
+                        }
+                    }
+                    if camera.sound: IconButton {
+                        icon: root.audible ? @image-url("icons/sound.svg") : @image-url("icons/muted.svg");
+                        tip: root.audible ? "Mute" : "Listen";
+                        key: root.camera.selected ? "M" : "";
+                        active: root.audible;
+                        clicked => { root.toggle-sound(); }
+                    }
+                    IconButton {
+                        icon: root.expanded ? @image-url("icons/shrink.svg") : @image-url("icons/expand.svg");
+                        tip: root.expanded ? "Back to the grid" : Theme.tv ? "Enlarge" : "Enlarge (or double-click)";
+                        key: root.expanded ? "Esc" : "";
+                        clicked => { root.expand(); }
+                    }
                 }
             }
         }
     }
+    Rectangle {
+        visible: root.exploring;
+        accessible-role: groupbox;
+        accessible-label: "Look around in the picture";
+        explorer := FocusScope {
+            enabled: root.exploring;
+            focus-on-click: false;
+            key-pressed(event) => {
+                if (event.text == Key.LeftArrow) { root.look(root.centre-x - 0.1 / root.zoom, root.centre-y); return accept; }
+                if (event.text == Key.RightArrow) { root.look(root.centre-x + 0.1 / root.zoom, root.centre-y); return accept; }
+                if (event.text == Key.UpArrow) { root.look(root.centre-x, root.centre-y - 0.1 / root.zoom); return accept; }
+                if (event.text == Key.DownArrow) { root.look(root.centre-x, root.centre-y + 0.1 / root.zoom); return accept; }
+                if (event.text == Key.Return) {
+                    if (!event.repeat) { root.enlarge(root.zoom >= 8 ? 2 : root.zoom * 2, 0.5, 0.5); }
+                    return accept;
+                }
+                if (event.text == Key.Back || event.text == Key.Escape) { root.stop-exploring(); root.released(); return accept; }
+                return reject;
+            }
+        }
+        Rectangle {
+            y: parent.height - self.height - 12px;
+            width: hint.preferred-width + 28px;
+            height: 32px;
+            border-radius: 16px;
+            background: #0B0D10CC;
+            hint := Text { text: "Arrows look around. OK zooms. Back ends."; color: white; font-size: Theme.font(12px); }
+        }
+    }
     if root.steering && root.movable && camera.state == TileState.playing: PtzController {
         x: root.width - self.width - 8px;
-        y: root.height - self.height - 52px;
+        y: root.height - self.height - Theme.control - 20px;
         pan: camera.pan;
         tilt: camera.tilt;
         zoom: camera.zoom;
@@ -249,11 +364,12 @@ export component CameraTile inherits Rectangle {
         begin(motion, speed) => { root.steer(motion, speed); }
         end => { root.steer(-1, 0); }
         preset(i) => { root.preset(i); }
+        more => { root.more-controls(); }
     }
     // An inner line keeps neighbouring pictures apart.
     Rectangle {
         border-radius: Theme.radius;
-        border-width: camera.selected ? 2px : 1px;
-        border-color: camera.selected ? Theme.accent : #FFFFFF1A;
+        border-width: camera.selected ? (Theme.tv ? 3px : 2px) : 1px;
+        border-color: !camera.selected ? #FFFFFF1A : root.dimmed ? Theme.text-faint : Theme.tv ? white : Theme.accent;
     }
 }

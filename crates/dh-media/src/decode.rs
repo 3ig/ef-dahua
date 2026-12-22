@@ -29,8 +29,10 @@ pub struct Picture {
 pub struct VideoDecoder {
     codec: VideoCodec,
     decoder: decoder::Video,
-    scaler: Option<Scaler>,
+    scalers: Vec<Scaler>,
     shape: Option<(u32, u32)>,
+    /// Rather quick than smooth.
+    quick: bool,
 }
 
 impl VideoDecoder {
@@ -56,8 +58,10 @@ impl VideoDecoder {
         Ok(Self {
             codec,
             decoder,
-            scaler: None,
+            scalers: Vec::new(),
             shape: None,
+            // Phones and TVs are much slower than computers.
+            quick: cfg!(target_os = "android"),
         })
     }
 
@@ -111,29 +115,26 @@ impl VideoDecoder {
 
     fn convert(&mut self, frame: &Video, max: (u32, u32)) -> Result<Picture, DecodeError> {
         let size = (frame.width(), frame.height());
-        let (width, height) = fit(self.shape.map_or(size, |s| stretch(size, s)), max);
+        let (mut width, mut height) = shown_size(size, self.shape, max);
+        if self.quick {
+            // The quick way to change the colours leaves out an odd last column.
+            (width, height) = ((width & !1).max(2), (height & !1).max(2));
+        }
         let from = (frame.format(), frame.width(), frame.height());
-        let current = self.scaler.as_ref().is_some_and(|s| {
-            let (i, o) = (s.input(), s.output());
+        let ends = self.scalers.first().zip(self.scalers.last());
+        let current = ends.is_some_and(|(first, last)| {
+            let (i, o) = (first.input(), last.output());
             (i.format, i.width, i.height) == from && (o.width, o.height) == (width, height)
         });
         if !current {
-            self.scaler = None;
+            self.scalers = scalers(from, (width, height), self.quick)?;
         }
-        let scaler = match &mut self.scaler {
-            Some(s) => s,
-            none => none.insert(Scaler::get(
-                from.0,
-                from.1,
-                from.2,
-                Pixel::RGBA,
-                width,
-                height,
-                Flags::BILINEAR,
-            )?),
-        };
         let mut out = Video::empty();
-        scaler.run(frame, &mut out)?;
+        for (i, scaler) in self.scalers.iter_mut().enumerate() {
+            let mut next = Video::empty();
+            scaler.run(if i == 0 { frame } else { &out }, &mut next)?;
+            out = next;
+        }
         let row = width as usize * 4;
         let mut rgba = Vec::with_capacity(row * height as usize);
         for line in out.data(0).chunks(out.stride(0)).take(height as usize) {
@@ -145,6 +146,25 @@ impl VideoDecoder {
             rgba,
         })
     }
+}
+
+/// What changes the size and the colours of pictures. FFmpeg can do both in one step,
+/// but on ARM processors one after the other takes less than half the time.
+fn scalers(
+    (format, w, h): (Pixel, u32, u32),
+    (width, height): (u32, u32),
+    quick: bool,
+) -> Result<Vec<Scaler>, DecodeError> {
+    let scaler = |w, h, to, flags| Scaler::get(format, w, h, to, width, height, flags);
+    if !quick {
+        return Ok(vec![scaler(w, h, Pixel::RGBA, Flags::BILINEAR)?]);
+    }
+    let mut steps = Vec::new();
+    if (w, h) != (width, height) {
+        steps.push(scaler(w, h, format, Flags::FAST_BILINEAR)?);
+    }
+    steps.push(scaler(width, height, Pixel::RGBA, Flags::FAST_BILINEAR)?);
+    Ok(steps)
 }
 
 /// The picture of the last of some frames, of which the first is a key frame.
@@ -173,6 +193,12 @@ fn stretch(size: (u32, u32), shape: (u32, u32)) -> (u32, u32) {
     } else {
         (size.0, whole(w * sh, sw))
     }
+}
+
+/// The size of a picture that is shown within `max`, for a video that may have been
+/// squeezed from another shape.
+pub fn shown_size(video: (u32, u32), shape: Option<(u32, u32)>, max: (u32, u32)) -> (u32, u32) {
+    fit(shape.map_or(video, |s| stretch(video, s)), max)
 }
 
 /// Largest size of the same shape as `size` within `max`, without enlarging.
@@ -269,6 +295,30 @@ pub(crate) mod tests {
     fn decodes_h265() {
         let data = include_bytes!("../tests/data/synthetic.h265");
         check(VideoCodec::H265, data, |b| (b >> 1) & 0x3F < 32);
+    }
+
+    #[test]
+    fn the_quick_way_looks_the_same() {
+        let data = include_bytes!("../tests/data/synthetic.h264");
+        let last = |quick: bool, size: (u32, u32)| {
+            let mut d = VideoDecoder::new(VideoCodec::H264).unwrap();
+            d.quick = quick;
+            for p in pictures(data, |b| matches!(b & 0x1F, 1 | 5)) {
+                let _ = d.decode(p, size, true);
+            }
+            d.finish(size).unwrap().unwrap()
+        };
+        for size in [(320, 240), (200, 150), (160, 120)] {
+            let (smooth, quick) = (last(false, size), last(true, size));
+            assert_eq!((smooth.width, smooth.height), (quick.width, quick.height));
+            assert!(quick.rgba.chunks(4).all(|p| p[3] == 255));
+            let pairs = smooth.rgba.iter().zip(&quick.rgba);
+            let off: u64 = pairs.map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
+            let mean = off as f32 / quick.rgba.len() as f32;
+            assert!(mean < 6.0, "{size:?}: {mean}");
+        }
+        let odd = last(true, (101, 75));
+        assert_eq!((odd.width, odd.height), (100, 74));
     }
 
     #[test]

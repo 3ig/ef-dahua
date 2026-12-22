@@ -1,6 +1,6 @@
 // Everything that asks the user something.
 
-import { Theme } from "theme.slint";
+import { Theme, Form } from "theme.slint";
 import { Icon, Label, Heading, Figures, IconButton, TextButton, Field, Check } from "widgets.slint";
 
 // Day 0 is an empty field.
@@ -8,7 +8,11 @@ export struct Day { number: int, recorded: bool, selected: bool, today: bool }
 
 export component Panel inherits Rectangle {
     in property <string> title;
+    in property <length> edge: Theme.touch ? 28px : 12px; // above and below the card
     in property <length> card-width: 400px;
+    property <length> wide: min(root.card-width, root.width - 24px);
+    // Room inside the card.
+    out property <length> room: root.wide - 40px;
     callback closed();
     background: #050608A6;
     accessible-role: groupbox;
@@ -16,31 +20,37 @@ export component Panel inherits Rectangle {
     TouchArea { // keeps clicks and scrolling from what is behind
         scroll-event(event) => { return accept; }
     }
-    Rectangle {
-        width: root.card-width;
-        height: content.preferred-height;
-        background: Theme.panel;
-        border-radius: 12px;
-        border-width: 1px;
-        border-color: Theme.surface-strong;
-        drop-shadow-blur: 40px;
-        drop-shadow-offset-y: 12px;
-        drop-shadow-color: #000000A0;
-        content := VerticalLayout {
-            padding: 20px;
-            spacing: 12px;
-            HorizontalLayout {
-                Text { text: root.title; color: Theme.text; font-size: 17px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; min-width: 0px; }
-                IconButton { icon: @image-url("icons/close.svg"); name: "Close"; icon-size: 16px; clicked => { root.closed(); } }
+    // The keyboard of a phone leaves little room, so the card can be moved.
+    Flickable {
+        content-width: self.width;
+        content-height: max(self.height, card.height + 2 * root.edge);
+        card := Rectangle {
+            width: root.wide;
+            height: content.preferred-height;
+            y: max(root.edge, (parent.height - self.height) / 2);
+            background: Theme.panel;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.surface-strong;
+            drop-shadow-blur: 40px;
+            drop-shadow-offset-y: 12px;
+            drop-shadow-color: #000000A0;
+            content := VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                HorizontalLayout {
+                    Text { text: root.title; color: Theme.text; font-size: Theme.font(17px); font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; min-width: 0px; }
+                    IconButton { icon: @image-url("icons/close.svg"); name: "Close"; icon-size: 16px; clicked => { root.closed(); } }
+                }
+                @children
             }
-            @children
         }
     }
 }
 
 component Message inherits Text {
     color: #F87171;
-    font-size: 13px;
+    font-size: Theme.font(13px);
     wrap: word-wrap;
 }
 
@@ -73,7 +83,7 @@ export component DeviceDialog inherits Panel {
     in property <string> message;
     callback save(string, string, string, string, string, bool);
     title: root.editing ? "Edit device" : "Add device";
-    init => { if (root.editing) { name.focus(); } else { address.focus(); } }
+    init => { if (Theme.tv) { } else if (!root.editing) { address.focus(); } else if (!Theme.touch) { name.focus(); } }
     function submit() { root.save(name.text, address.text, port.text, user.text, password.text, keep.checked); }
     Named { name: "Serial number, or IP address"; address := Field { label: "Serial number, or IP address"; text: root.address; figures: true; accepted => { root.submit(); } } }
     HorizontalLayout {
@@ -83,10 +93,10 @@ export component DeviceDialog inherits Panel {
     }
     HorizontalLayout {
         spacing: 12px;
-        Named { name: "User name on the device"; width: 174px; user := Field { label: "User name"; text: root.user; accepted => { root.submit(); } } }
-        Named { name: "Password"; width: 174px; password := Field { label: "Password"; secret: true; placeholder: root.editing ? "Unchanged" : ""; accepted => { root.submit(); } } }
+        Named { name: "User name on the device"; width: (root.room - 12px) / 2; user := Field { label: "User name"; text: root.user; accepted => { root.submit(); } } }
+        Named { name: "Password"; width: (root.room - 12px) / 2; password := Field { label: "Password"; secret: true; placeholder: root.editing ? "Unchanged" : ""; accepted => { root.submit(); } } }
     }
-    keep := Check { text: "Remember the password in the system keychain"; checked: true; }
+    keep := Check { text: Theme.form == Form.desktop ? "Remember the password in the system keychain" : "Remember the password"; checked: true; }
     if root.message != "": Message { text: root.message; }
     Buttons { action: root.editing ? "Save" : "Add and connect"; cancelled => { root.closed(); } accepted => { root.submit(); } }
 }
@@ -98,11 +108,11 @@ export component PasswordDialog inherits Panel {
     callback entered(string, bool);
     property <bool> keep: !root.for-web;
     title: "Password for " + root.device;
-    init => { secret.focus(); }
+    init => { if (!Theme.tv) { secret.focus(); } }
     if root.message != "": Message { text: root.message; }
-    if root.for-web: Label { text: "It is needed to reach the device. The web page then asks for a login of its own."; font-size: 13px; wrap: word-wrap; }
+    if root.for-web: Label { text: "It is needed to reach the device. The web page then asks for a login of its own."; font-size: Theme.font(13px); wrap: word-wrap; }
     secret := Field { label: "Password"; secret: true; accepted => { root.entered(self.text, root.keep); } }
-    if !root.for-web: Check { text: "Remember the password in the system keychain"; checked: true; toggled => { root.keep = self.checked; } }
+    if !root.for-web: Check { text: Theme.form == Form.desktop ? "Remember the password in the system keychain" : "Remember the password"; checked: true; toggled => { root.keep = self.checked; } }
     Buttons { action: root.for-web ? "Open web page" : "Connect"; cancelled => { root.closed(); } accepted => { root.entered(secret.text, root.keep); } }
 }
 
@@ -110,7 +120,7 @@ export component RemoveDialog inherits Panel {
     in property <string> device;
     callback remove();
     title: "Remove " + root.device + "?";
-    Label { text: "It leaves this list, and its saved password is deleted. Nothing changes on the device."; font-size: 13px; wrap: word-wrap; }
+    Label { text: "It leaves this list, and its saved password is deleted. Nothing changes on the device."; font-size: Theme.font(13px); wrap: word-wrap; }
     Buttons { action: "Remove"; danger: true; cancelled => { root.closed(); } accepted => { root.remove(); } }
 }
 
@@ -118,8 +128,8 @@ export component OlderDialog inherits Panel {
     in property <string> camera;
     callback accepted();
     title: "Did " + root.camera + " stay still?";
-    Label { text: "The recorder accepted three forms of the command to move, but the camera did not report a new position."; font-size: 13px; wrap: word-wrap; }
-    Label { text: "An older command may work. Somebody reported that a wrong form of it once restarted a recorder. This app sends the form that was reported to work."; font-size: 13px; wrap: word-wrap; }
+    Label { text: "The recorder accepted three forms of the command to move, but the camera did not report a new position."; font-size: Theme.font(13px); wrap: word-wrap; }
+    Label { text: "An older command may work. Somebody reported that a wrong form of it once restarted a recorder. This app sends the form that was reported to work."; font-size: Theme.font(13px); wrap: word-wrap; }
     Buttons { action: "Use the older command"; cancelled => { root.closed(); } accepted => { root.accepted(); } }
 }
 
@@ -141,21 +151,21 @@ export component AboutDialog inherits Panel {
     title: "ef-dahua";
     Label {
         text: "Version " + root.version + ". Free software under the GNU GPL, version 3 or later. Not made or endorsed by Dahua.";
-        font-size: 13px;
+        font-size: Theme.font(13px);
         wrap: word-wrap;
     }
-    if root.state == UpdateState.latest: Label { text: "This is the newest version."; font-size: 13px; }
-    if root.state == UpdateState.checking: Label { text: "Looking for a new version…"; font-size: 13px; }
-    if root.state == UpdateState.available: Text { text: "Version " + root.new-version + " is available."; color: Theme.text; font-size: 13px; font-weight: 600; }
-    if root.state == UpdateState.available && !root.installable: Label { text: "This copy of the app cannot replace itself. Install the new version the same way as this one."; font-size: 13px; wrap: word-wrap; }
-    if root.state == UpdateState.installing: Label { text: "Installing version " + root.new-version; font-size: 13px; }
+    if root.state == UpdateState.latest: Label { text: "This is the newest version."; font-size: Theme.font(13px); }
+    if root.state == UpdateState.checking: Label { text: "Looking for a new version…"; font-size: Theme.font(13px); }
+    if root.state == UpdateState.available: Text { text: "Version " + root.new-version + " is available."; color: Theme.text; font-size: Theme.font(13px); font-weight: 600; }
+    if root.state == UpdateState.available && !root.installable: Label { text: "This copy of the app cannot replace itself. Install the new version the same way as this one."; font-size: Theme.font(13px); wrap: word-wrap; }
+    if root.state == UpdateState.installing: Label { text: "Installing version " + root.new-version + (Theme.form == Form.desktop ? "" : ". The app closes when it is done. Open it again then."); font-size: Theme.font(13px); wrap: word-wrap; }
     if root.state == UpdateState.installing: Rectangle {
         height: 4px;
         border-radius: 2px;
         background: Theme.surface;
         Rectangle { x: 0px; width: parent.width * clamp(root.part, 0, 1); border-radius: 2px; background: Theme.accent; }
     }
-    if root.state == UpdateState.ready: Text { text: "Version " + root.new-version + " is installed. Restart the app to use it."; color: Theme.text; font-size: 13px; wrap: word-wrap; }
+    if root.state == UpdateState.ready: Text { text: "Version " + root.new-version + " is installed. Restart the app to use it."; color: Theme.text; font-size: Theme.font(13px); wrap: word-wrap; }
     if root.state == UpdateState.failed: Message { text: root.note; }
     Check { text: "Look for new versions every day"; checked: root.automatic; toggled => { root.change-automatic(self.checked); } }
     HorizontalLayout {
@@ -172,6 +182,15 @@ export component AboutDialog inherits Panel {
 component DayField inherits Rectangle {
     in property <Day> day;
     callback clicked();
+    public function take-focus() { keys.focus(); }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Return && !event.repeat) { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    if keys.has-focus: Rectangle { border-width: Theme.tv ? 3px : 2px; border-color: Theme.tv || day.selected ? white : Theme.accent; border-radius: root.border-radius; }
     border-radius: Theme.radius-small;
     background: day.selected ? Theme.accent : touch.has-hover ? Theme.surface-strong : day.recorded ? Theme.surface : transparent;
     border-width: day.today && !day.selected ? 1px : 0px;
@@ -181,7 +200,7 @@ component DayField inherits Rectangle {
     accessible-action-default => { root.clicked(); }
     Figures {
         text: day.number;
-        font-size: 13px;
+        font-size: Theme.font(13px);
         color: day.selected ? white : day.recorded ? Theme.text : Theme.text-faint;
     }
     if day.recorded: Rectangle {
@@ -202,26 +221,32 @@ export component CalendarDialog inherits Panel {
     callback choose(int);
     title: "Choose a day";
     card-width: 356px;
-    property <length> column: 316px / 7;
+    property <length> column: root.room / 7;
+    property <bool> entered; // on a TV, the day in view has the focus first
     HorizontalLayout {
         IconButton { icon: @image-url("icons/left.svg"); tip: "Previous month"; clicked => { root.move(-1); } }
-        Text { text: root.month; color: Theme.text; font-size: 14px; font-weight: 600; horizontal-stretch: 1; horizontal-alignment: center; vertical-alignment: center; }
+        Text { text: root.month; color: Theme.text; font-size: Theme.font(14px); font-weight: 600; horizontal-stretch: 1; horizontal-alignment: center; vertical-alignment: center; }
         IconButton { icon: @image-url("icons/right.svg"); tip: "Next month"; clicked => { root.move(1); } }
     }
     VerticalLayout {
         HorizontalLayout {
             height: 24px;
-            for name in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]: Label { text: name; font-size: 11px; width: root.column; horizontal-alignment: center; }
+            for name in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]: Label { text: name; font-size: Theme.font(11px); width: root.column; horizontal-alignment: center; }
         }
         for week in 6: HorizontalLayout {
             for weekday in 7: Rectangle {
                 property <Day> day: root.days[week * 7 + weekday];
                 width: root.column;
-                height: 40px;
+                height: Theme.touch ? 44px : 40px;
                 if self.day.number > 0: DayField {
                     width: parent.width - 4px;
-                    height: 36px;
+                    height: parent.height - 4px;
                     day: parent.day;
+                    Timer {
+                        interval: 50ms; // after the window has noted where the focus was
+                        running: Theme.tv && day.selected && !root.entered;
+                        triggered => { root.entered = true; parent.take-focus(); }
+                    }
                     clicked => { root.choose(parent.day.number); }
                 }
             }
@@ -235,19 +260,20 @@ export component ClipDialog inherits Panel {
     in property <string> from;
     in property <string> to;
     in property <string> folder;
+    property <string> chosen;
     in property <string> message;
     callback save(string, string, string);
     title: "Save clip";
-    init => { from.focus(); }
-    function submit() { root.save(from.text, to.text, folder.text); }
-    Label { text: root.about; font-size: 13px; wrap: word-wrap; }
+    init => { root.chosen = root.folder; if (Theme.form == Form.desktop) { from.focus(); } }
+    function submit() { root.save(from.text, to.text, root.chosen); }
+    Label { text: root.about; font-size: Theme.font(13px); wrap: word-wrap; }
     HorizontalLayout {
         spacing: 12px;
         Named { name: "From"; from := Field { label: "From"; text: root.from; figures: true; accepted => { root.submit(); } } }
         Named { name: "To"; to := Field { label: "To"; text: root.to; figures: true; accepted => { root.submit(); } } }
     }
-    Named { name: "Folder"; folder := Field { label: "Folder"; text: root.folder; accepted => { root.submit(); } } }
-    Label { text: "MP4 in the original quality, without sound. Takes at least a quarter of the clip's length."; wrap: word-wrap; }
+    if Theme.form == Form.desktop: Named { name: "Folder"; Field { label: "Folder"; text <=> root.chosen; accepted => { root.submit(); } } }
+    Label { text: "MP4 in the original quality, without sound. Takes at least a quarter of the clip's length." + (Theme.form == Form.desktop ? "" : " Keep the app open until it is done."); wrap: word-wrap; }
     if root.message != "": Message { text: root.message; }
     Buttons { action: "Save"; cancelled => { root.closed(); } accepted => { root.submit(); } }
 }
@@ -282,10 +308,10 @@ export component KeysDialog inherits Panel {
                     background: Theme.surface;
                     border-width: 1px;
                     border-color: Theme.surface-strong;
-                    Text { text: row.key; color: Theme.text; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+                    Text { text: row.key; color: Theme.text; font-size: Theme.font(12px); horizontal-alignment: center; vertical-alignment: center; }
                 }
             }
-            Label { text: row.does; font-size: 13px; horizontal-stretch: 1; }
+            Label { text: row.does; font-size: Theme.font(13px); horizontal-stretch: 1; }
         }
     }
 }

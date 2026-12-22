@@ -7,10 +7,34 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
+// Both have the same entries and errors.
+#[cfg(target_os = "android")]
+use keyring_core as keyring;
+
 const SERVICE: &str = "ef-dahua";
+
+static FOLDER: OnceLock<PathBuf> = OnceLock::new();
+
+/// Keep everything in this folder. For systems that give each app its own, such as
+/// Android. Only the first call counts, and it must come before anything is read.
+pub fn set_folder(folder: PathBuf) {
+    let _ = FOLDER.set(folder);
+}
+
+/// The folder that was set with [`set_folder`].
+pub fn own_folder() -> Option<PathBuf> {
+    FOLDER.get().cloned()
+}
+
+fn data_folder() -> Option<PathBuf> {
+    let usual = || directories::ProjectDirs::from("", "", "ef-dahua");
+    let given = FOLDER.get().cloned();
+    given.or_else(|| usual().map(|d| d.data_dir().to_owned()))
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -77,9 +101,7 @@ impl Store {
     ///
     /// The second value is where a damaged list was set aside, if it was.
     pub fn open() -> Result<(Self, Option<PathBuf>), StoreError> {
-        let dirs =
-            directories::ProjectDirs::from("", "", "ef-dahua").ok_or(StoreError::NoFolder)?;
-        Self::open_in(dirs.data_dir())
+        Self::open_in(&data_folder().ok_or(StoreError::NoFolder)?)
     }
 
     pub fn open_in(folder: &Path) -> Result<(Self, Option<PathBuf>), StoreError> {
@@ -163,8 +185,7 @@ impl Default for Settings {
 
 impl Settings {
     fn file() -> Option<PathBuf> {
-        let dirs = directories::ProjectDirs::from("", "", "ef-dahua")?;
-        Some(dirs.data_dir().join("settings.json"))
+        Some(data_folder()?.join("settings.json"))
     }
 
     /// The defaults if there are none, or they cannot be read.
@@ -190,7 +211,10 @@ impl Settings {
 /// The system may ask the user for permission, so these calls can block.
 pub mod password {
     use super::{StoreError, SERVICE};
+    #[cfg(not(target_os = "android"))]
     use keyring::{Entry, Error};
+    #[cfg(target_os = "android")]
+    use keyring_core::{Entry, Error};
 
     pub fn load(id: &str) -> Result<Option<String>, StoreError> {
         #[cfg(target_os = "macos")]
@@ -214,6 +238,13 @@ pub mod password {
             Ok(()) | Err(Error::NoEntry) => Ok(()),
             Err(e) => Err(e.into()),
         }
+    }
+
+    /// To be called before the first use: Android's keystore has to be chosen.
+    #[cfg(target_os = "android")]
+    pub fn prepare() -> Result<(), StoreError> {
+        keyring_core::set_default_store(android_native_keyring_store::Store::new()?);
+        Ok(())
     }
 
     pub(super) fn read(id: &str) -> Result<Option<String>, StoreError> {
@@ -319,6 +350,9 @@ mod mac {
 
 /// Where to put saved pictures.
 pub fn pictures_folder() -> std::path::PathBuf {
+    if let Some(folder) = FOLDER.get() {
+        return folder.join("saved"); // until the system takes them over
+    }
     let user = directories::UserDirs::new();
     let folder = user.map(|u| u.picture_dir().unwrap_or(u.home_dir()).to_owned());
     folder.unwrap_or_default().join("ef-dahua")
@@ -326,6 +360,9 @@ pub fn pictures_folder() -> std::path::PathBuf {
 
 /// Where to put saved videos unless the user chooses another folder.
 pub fn videos_folder() -> std::path::PathBuf {
+    if let Some(folder) = FOLDER.get() {
+        return folder.join("saved");
+    }
     let user = directories::UserDirs::new();
     let folder = user.map(|u| u.video_dir().unwrap_or(u.home_dir()).to_owned());
     folder.unwrap_or_default().join("ef-dahua")

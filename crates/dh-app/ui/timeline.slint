@@ -20,16 +20,59 @@ export component Timeline inherits Rectangle {
     callback hovered(int, float, float); // lane, or -1; time, and how exact it is
     callback step(int);
 
-    property <length> gutter: 76px;
+    in property <int> lane; // the one that keys are about
+    property <length> gutter: 76px + root.inset;
+    in property <length> inset; // free space at the left
+    in property <bool> dense; // when there is little room
     property <length> ruler: 22px;
-    property <length> track: root.lanes.length <= 1 ? 26px : root.lanes.length <= 4 ? 16px : 9px;
+    // A finger moves the view, unless the whole day is in it. Then it only looks.
+    property <bool> panning;
+    property <int> finger;
+    property <float> held; // the first second in view, or the length, before that
+    property <length> track: root.lanes.length > 4 || root.dense ? (Theme.tv ? 12px : 9px) : root.lanes.length > 1 ? 16px : 26px;
     property <length> span-width: root.width - root.gutter;
     property <bool> scrubbing: touch.pressed;
-    property <float> pointed: clamp(root.from + touch.mouse-x / root.span-width * root.length, 0, 86399);
-    property <int> pointed-lane: clamp(floor((touch.mouse-y - root.ruler) / root.track), 0, root.lanes.length - 1);
+    property <float> pointed: keys.has-focus ? root.cursor : clamp(root.from + touch.mouse-x / root.span-width * root.length, 0, 86399);
+    property <int> pointed-lane: keys.has-focus ? root.lane : clamp(floor((touch.mouse-y - root.ruler) / root.track), 0, root.lanes.length - 1);
     // Seconds between two marks, and between two labels.
     property <float> mark: length > 43200 ? 3600 : length > 14400 ? 1800 : length > 5400 ? 600 : length > 1800 ? 300 : length > 600 ? 60 : length > 180 ? 15 : 5;
     property <float> labelled: length > 43200 ? 10800 : length > 14400 ? 3600 : length > 5400 ? 1800 : length > 1800 ? 900 : length > 600 ? 300 : length > 180 ? 60 : 15;
+
+    // On a TV the arrows move this time, and OK plays from there.
+    property <float> cursor;
+    property <int> held-for; // how often the key has repeated
+    property <bool> shown: touch.has-hover || (keys.has-focus && root.looking);
+    property <length> pointed-x: keys.has-focus ? root.at(root.cursor) : touch.mouse-x;
+    function rest() { root.cursor = root.position >= 0 ? root.position : root.from + root.length / 2; }
+    function move-cursor(by: int) {
+        root.cursor = clamp(root.cursor + by * max(1, round(root.length / 96)) * min(6, 1 + floor(root.held-for / 6)), 0, 86399);
+        if (root.cursor < root.from || root.cursor > root.from + root.length) {
+            root.from = clamp(root.cursor - root.length / 2, 0, 86400 - root.length);
+        }
+        root.looking = true;
+        waiting.restart();
+        root.hovered(root.lane, root.cursor, root.length / 192);
+    }
+    keys := FocusScope {
+        enabled: Theme.tv;
+        focus-on-click: false;
+        focus-gained => { root.rest(); }
+        focus-lost => { root.looking = false; root.hovered(-1, 0, 0); }
+        key-pressed(event) => {
+            root.held-for = event.repeat ? root.held-for + 1 : 0;
+            if (event.text == Key.LeftArrow) { root.move-cursor(-1); return accept; }
+            if (event.text == Key.RightArrow) { root.move-cursor(1); return accept; }
+            if (event.text == Key.Return) {
+                if (!event.repeat) {
+                    root.chosen(root.cursor);
+                    root.looking = false;
+                    root.hovered(-1, 0, 0);
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
 
     pure function at(seconds: float) -> length { return (seconds - root.from) / root.length * root.span-width; }
     public function show(length: float, around: float) {
@@ -43,15 +86,35 @@ export component Timeline inherits Rectangle {
     }
     property <float> keep;
 
+    // One of two fingers is gone. The other one is then reported as a new touch.
+    property <bool> lifting;
+    Timer {
+        interval: 200ms;
+        running: root.lifting;
+        triggered => { root.lifting = false; }
+    }
+
+    // Somebody has moved the view, and wants to see that part.
+    property <bool> looking;
+    waiting := Timer {
+        interval: 10s;
+        running: root.looking && !touch.has-hover;
+        triggered => {
+            root.looking = false;
+            if (keys.has-focus) { root.rest(); root.hovered(-1, 0, 0); }
+        }
+    }
+
     // Turn the page when the playhead leaves the view.
     changed position => {
-        if (root.position >= 0 && !touch.has-hover && root.length < 86400
+        if (keys.has-focus && !root.looking) { root.rest(); }
+        if (root.position >= 0 && !touch.has-hover && !root.looking && root.length < 86400
             && (root.position < root.from || root.position > root.from + root.length * 0.96)) {
             root.from = clamp(root.position - root.length * 0.08, 0, 86400 - root.length);
         }
     }
 
-    height: root.ruler + root.track * max(1, root.lanes.length) + 8px;
+    height: root.ruler + max(root.track * max(1, root.lanes.length), Theme.touch ? 44px : 0px) + 8px;
     accessible-role: slider;
     accessible-label: "Time of day";
     accessible-value: root.position < 0 ? "none" : Theme.clock(root.position);
@@ -59,13 +122,13 @@ export component Timeline inherits Rectangle {
     accessible-action-decrement => { root.step(-1); }
 
     for name[i] in root.lanes: Text {
-        x: 12px;
+        x: 12px + root.inset;
         y: root.ruler + i * root.track;
-        width: root.gutter - 16px;
+        width: root.gutter - root.inset - 16px;
         height: root.track;
         text: name;
         color: touch.has-hover && root.pointed-lane == i ? Theme.text : Theme.text-dim;
-        font-size: root.track < 12px ? 8px : 11px;
+        font-size: root.track < 12px ? (Theme.tv ? 10px : 8px) : Theme.font(11px);
         vertical-alignment: center;
         overflow: elide;
     }
@@ -92,7 +155,7 @@ export component Timeline inherits Rectangle {
                 y: -13px;
                 text: Theme.two(floor(parent.time / 3600)) + ":" + Theme.two(mod(floor(parent.time / 60), 60))
                     + (root.labelled < 60 ? ":" + Theme.two(mod(parent.time, 60)) : "");
-                font-size: 10px;
+                font-size: Theme.font(10px);
                 color: Theme.text-faint;
             }
         }
@@ -114,41 +177,82 @@ export component Timeline inherits Rectangle {
             height: round((root.track - 4px) / 2px) * 1px;
             background: Theme.cause(mark.cause);
         }
-        if touch.has-hover: Rectangle {
-            x: touch.mouse-x;
-            width: 1px;
-            background: #FFFFFF66;
+        if touch.has-hover || keys.has-focus: Rectangle {
+            x: root.pointed-x;
+            width: Theme.tv ? 2px : 1px;
+            background: Theme.tv ? white : #FFFFFF66;
         }
         if root.position >= 0: Rectangle {
-            property <length> place: root.at(root.scrubbing ? root.pointed : root.position);
+            property <length> place: root.at(root.scrubbing && !root.panning ? root.pointed : root.position);
             x: self.place - 5px;
             width: 10px;
             Rectangle { width: 2px; background: Theme.accent; }
             Rectangle { y: 12px; width: 10px; height: 10px; border-radius: 5px; background: Theme.accent; border-width: 2px; border-color: Theme.panel; }
         }
-        touch := TouchArea {
-            mouse-cursor: pointer;
-            clicked => { root.chosen(root.pointed); }
-            moved => { root.hovered(root.pointed-lane, root.pointed, 3px / root.span-width * root.length); }
-            changed mouse-x => { if (self.has-hover) { root.hovered(root.pointed-lane, root.pointed, 3px / root.span-width * root.length); } }
-            changed has-hover => { if (!self.has-hover) { root.hovered(-1, 0, 0); } }
-            scroll-event(event) => {
-                if (abs(event.delta-x) > abs(event.delta-y)) {
-                    root.from = clamp(root.from - event.delta-x / root.span-width * root.length, 0, 86400 - root.length);
-                } else {
-                    root.zoom(1 - clamp(event.delta-y / 1px, -60, 60) / 200, self.mouse-x);
+        pinch := ScaleRotateGestureHandler {
+            started => {
+                root.looking = true;
+                root.held = root.length;
+                root.keep = root.from + self.center.x / root.span-width * root.length;
+            }
+            ended => { root.lifting = true; }
+            updated => {
+                root.length = clamp(root.held / max(0.01, self.scale), 60, 86400);
+                root.from = clamp(root.keep - self.center.x / root.span-width * root.length, 0, 86400 - root.length);
+            }
+            touch := TouchArea {
+                mouse-cursor: pointer;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) {
+                        root.finger = event.touch-finger-id;
+                        root.held = root.from;
+                        root.panning = root.lifting;
+                    } else if (Theme.touch && event.kind == PointerEventKind.up && event.touch-finger-id == root.finger && !root.panning) {
+                        // When a second finger comes, that one ends the touch of the first.
+                        root.chosen(root.pointed);
+                    }
                 }
-                return accept;
+                clicked => { if (!Theme.touch) { root.chosen(root.pointed); } }
+                moved => {
+                    if (Theme.touch && root.length < 86400) {
+                        if (abs(self.mouse-x - self.pressed-x) > 8px) { root.panning = true; }
+                        if (root.panning) {
+                            root.looking = true;
+                            root.from = clamp(root.held - (self.mouse-x - self.pressed-x) / root.span-width * root.length, 0, 86400 - root.length);
+                            root.hovered(-1, 0, 0);
+                            return;
+                        }
+                    }
+                    root.hovered(root.pointed-lane, root.pointed, 3px / root.span-width * root.length);
+                }
+                changed mouse-x => { if (self.has-hover && !root.panning) { root.hovered(root.pointed-lane, root.pointed, 3px / root.span-width * root.length); } }
+                changed has-hover => { if (!self.has-hover) { root.hovered(-1, 0, 0); } }
+                scroll-event(event) => {
+                    if (abs(event.delta-x) > abs(event.delta-y)) {
+                        root.from = clamp(root.from - event.delta-x / root.span-width * root.length, 0, 86400 - root.length);
+                    } else {
+                        root.zoom(1 - clamp(event.delta-y / 1px, -60, 60) / 200, self.mouse-x);
+                    }
+                    return accept;
+                }
             }
         }
     }
 
-    if touch.has-hover: tip := Rectangle {
+    if keys.has-focus: Rectangle {
+        x: root.inset + 4px;
+        width: root.width - self.x + 6px;
+        border-width: 3px;
+        border-color: white;
+        border-radius: Theme.radius-small;
+    }
+
+    if root.shown && !root.panning: tip := Rectangle {
         property <bool> has-picture: root.preview.width > 0;
         width: self.has-picture ? 216px : root.pointed-cause > 0 ? 168px : 96px;
         height: self.has-picture ? 148px : 28px;
-        x: clamp(root.gutter + touch.mouse-x - self.width / 2, 4px, root.width - self.width - 4px);
-        y: -self.height - 4px;
+        x: clamp(root.gutter + root.pointed-x - self.width / 2, 4px, root.width - self.width - 4px);
+        y: -self.height - (Theme.touch ? 20px : 4px);
         background: Theme.panel;
         border-radius: Theme.radius-small;
         border-width: 1px;
@@ -169,7 +273,7 @@ export component Timeline inherits Rectangle {
                 if root.pointed-cause > 0: Text {
                     text: Theme.cause-name(root.pointed-cause);
                     color: Theme.cause(root.pointed-cause);
-                    font-size: 12px;
+                    font-size: Theme.font(12px);
                     font-weight: 600;
                     vertical-alignment: center;
                 }

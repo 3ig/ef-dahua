@@ -1,0 +1,73 @@
+// The parts of the bar below recordings. They are in one row or in two.
+
+import { Theme } from "theme.slint";
+import { Figures, IconButton, TextButton, Choice } from "widgets.slint";
+
+export component DayButtons inherits HorizontalLayout {
+    in property <string> day;
+    in property <bool> with-today;
+    in property <bool> enabled;
+    callback move(int); // days; 0 means today
+    callback choose();
+    IconButton { icon: @image-url("icons/left.svg"); tip: "Previous day"; clicked => { root.move(-1); } }
+    TextButton {
+        text: root.day;
+        tip: "Choose a day";
+        name: "Choose a day, now " + root.day;
+        width: Theme.tv ? 140px : 128px;
+        enabled: root.enabled;
+        clicked => { root.choose(); }
+    }
+    IconButton { icon: @image-url("icons/right.svg"); tip: "Next day"; clicked => { root.move(1); } }
+    if root.with-today: IconButton { icon: @image-url("icons/today.svg"); tip: "Today"; clicked => { root.move(0); } }
+}
+
+export component PlayButtons inherits HorizontalLayout {
+    in property <bool> playing;
+    in property <bool> playable;
+    in property <bool> placed; // there is a position to go on from
+    callback toggle();
+    callback skip(int);
+    spacing: 2px;
+    IconButton { icon: @image-url("icons/back.svg"); tip: "5 seconds back"; key: "←"; enabled: root.placed; clicked => { root.skip(-5); } }
+    IconButton {
+        icon: root.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
+        tip: root.playing ? "Pause" : "Play";
+        key: "Space";
+        primary: true;
+        width: Theme.touch ? 64px : 40px;
+        enabled: root.playing || root.playable;
+        clicked => { root.toggle(); }
+    }
+    IconButton { icon: @image-url("icons/forward.svg"); tip: "5 seconds forward"; key: "→"; enabled: root.placed; clicked => { root.skip(5); } }
+}
+
+export component PositionText inherits Figures {
+    in property <string> position;
+    text: root.position != "" ? root.position : "--:--:--";
+    color: root.position != "" ? Theme.text : Theme.text-faint;
+    font-size: Theme.font(14px);
+    width: Theme.tv ? 116px : 108px;
+}
+
+// How much of the day is in view.
+export component LengthChoice inherits Choice {
+    in property <float> length;
+    callback show(float);
+    cell: 34px;
+    figures: true;
+    names: ["24h", "1h", "15m", "1m"];
+    tips: ["Whole day", "One hour", "15 minutes", "One minute"];
+    chosen: root.length > 86000 ? 0 : root.length == 3600 ? 1 : root.length == 900 ? 2 : root.length == 60 ? 3 : -1;
+    choose(i) => { root.show([86400, 3600, 900, 60][i]); }
+}
+
+// The same in one button.
+export component LengthButton inherits TextButton {
+    in property <float> length;
+    callback show(float);
+    // A pinch can leave any length.
+    text: root.length > 3570 ? round(root.length / 3600) + "h" : round(root.length / 60) + "m";
+    name: "Part of the day in view: " + root.text;
+    clicked => { root.show(root.length > 3600 ? 3600 : root.length > 900 ? 900 : root.length > 60 ? 60 : 86400); }
+}

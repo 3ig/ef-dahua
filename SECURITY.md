@@ -11,4 +11,5 @@ Known and not a weakness of this app:
   guessed from the traffic. Use long, unique passwords.
 - Updates are downloaded over HTTPS and checked against the checksum that GitHub publishes.
   This protects against damaged files, not against someone who controls the repository.
-- Releases are not signed with an identity that Apple or Microsoft has verified.
+- Android installs an update only if it was signed with the same key as the installed app.
+- Releases are not signed with an identity that Apple, Google or Microsoft has verified.

@@ -8,13 +8,14 @@ use std::time::{Duration, Instant};
 use bytes::BytesMut;
 use dh_client::{Cause, Credentials, Device, Endpoint, Error, Mark, Preset, Ptz, Time};
 use dh_media::decode::{Picture, VideoDecoder};
-use dh_media::dhav::{AudioFormat, DhavReader, Frame, FrameKind};
+use dh_media::dhav::{AudioFormat, DhavReader, Frame, FrameKind, VideoCodec};
 use dh_media::sound::SoundDecoder;
 use dh_transport::p2p::Path;
 use tokio::sync::{mpsc, watch};
 use tokio::time::{sleep, timeout};
 
 use crate::clip::{self, Clip};
+use crate::hardware;
 use crate::player::{Cameras, Library, Speed};
 use crate::speaker::Speaker;
 use crate::steer::{self, Steer};
@@ -78,6 +79,15 @@ pub enum Event {
         /// In the size asked for with [`Screen::want_full`].
         full: bool,
     },
+    /// A camera's video is decoded by the hardware from now on.
+    #[cfg(target_os = "android")]
+    Surface {
+        camera: usize,
+        frames: Arc<hardware::Frames>,
+    },
+    /// The hardware has a new picture.
+    #[cfg(target_os = "android")]
+    Fresh,
     /// This camera has sound.
     Sound {
         camera: usize,
@@ -139,6 +149,8 @@ pub enum Event {
     Refused(String),
     /// Connecting failed for another reason, and nothing more is tried.
     Failed(String),
+    /// The connection has ended because the user has left the app.
+    Away,
 }
 
 /// What the user wants to see. Times are the device's local time.
@@ -185,6 +197,9 @@ pub struct Wishes {
     pub preview: watch::Receiver<Option<Preview>>,
     /// `None` stops the camera.
     pub steer: watch::Receiver<Option<Steer>>,
+    /// The user has left the app, which happens on phones. There is no connection
+    /// then, and afterwards the same is shown again.
+    pub away: watch::Receiver<bool>,
     pub stop: watch::Receiver<bool>,
 }
 
@@ -206,6 +221,8 @@ pub struct Screen {
     /// The cameras that move only with the older command, the first one in the
     /// lowest bit.
     older: AtomicU32,
+    /// Hidden cameras are not decoded. A computer does it, to be ready at once.
+    saves_work: bool,
 }
 
 impl Default for Screen {
@@ -218,6 +235,7 @@ impl Default for Screen {
             speaker: Speaker::default(),
             shapes: (0..MAX_CAMERAS).map(|_| Default::default()).collect(),
             older: AtomicU32::new(0),
+            saves_work: cfg!(target_os = "android"),
         }
     }
 }
@@ -286,6 +304,13 @@ pub async fn stopped(stop: &mut watch::Receiver<bool>) {
     let _ = stop.wait_for(|s| *s).await;
 }
 
+/// Completes when the user has left the app.
+async fn left(away: &mut watch::Receiver<bool>) {
+    if away.wait_for(|a| *a).await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
 async fn open(endpoint: &Endpoint, credentials: &Credentials) -> Result<Device, Error> {
     let session = dh_transport::connect(endpoint, credentials, CONNECT_TIMEOUT).await?;
     Device::login(session, credentials).await
@@ -304,6 +329,16 @@ pub async fn run(
     let mut worked = false;
     let mut delay = Duration::from_secs(5);
     loop {
+        // An attempt with a new password goes on, because the device might already
+        // have refused it.
+        if worked && *wishes.away.borrow() {
+            sink(Event::Away);
+            tokio::select! {
+                _ = wishes.away.wait_for(|a| !*a) => {}
+                () = stopped(&mut wishes.stop) => return,
+            }
+            delay = Duration::from_secs(5);
+        }
         sink(Event::Status("Connecting…".into()));
         let opened = tokio::select! {
             r = open(&endpoint, &credentials) => r,
@@ -325,8 +360,10 @@ pub async fn run(
                     route,
                 });
                 let end = show_views(&device, cameras, &screen, &mut wishes, &sink);
-                if end.await == Next::Stop {
-                    return;
+                match end.await {
+                    Next::Stop => return,
+                    Next::Away => continue,
+                    Next::Lost | Next::View => {}
                 }
             }
             Err(e) if e.is_wrong_password() => return sink(Event::Refused(e.to_string())),
@@ -337,6 +374,7 @@ pub async fn run(
         sink(Event::Retrying(delay.as_secs()));
         tokio::select! {
             () = sleep(delay) => {}
+            Ok(()) = wishes.away.changed() => {}
             () = stopped(&mut wishes.stop) => return,
         }
         delay = (delay * 2).min(Duration::from_secs(60));
@@ -348,6 +386,7 @@ enum Next {
     /// The connection was lost.
     Lost,
     Stop,
+    Away,
     View,
 }
 
@@ -365,6 +404,7 @@ async fn show_views(
         clip,
         preview,
         steer,
+        away,
         stop,
     } = wishes;
     let views = view;
@@ -376,12 +416,13 @@ async fn show_views(
     let (mut preview_stop, _) = watch::channel(false);
     let previewed = Arc::new(tokio::sync::Mutex::new(Library::default()));
     let mut steering = tokio::task::JoinSet::new();
+    let (steer_stop, steer_stopped) = watch::channel(false);
     steering.spawn(steer::run(
         device.clone(),
         cameras,
         screen.clone(),
         steer.clone(),
-        stop.clone(),
+        steer_stopped,
         sink.clone(),
     ));
     let mut marks = tokio::task::JoinSet::new();
@@ -470,6 +511,7 @@ async fn show_views(
                 () = &mut work, if !done => done = true,
                 () = device.closed() => break Next::Lost,
                 () = stopped(stop) => break Next::Stop,
+                () = left(away) => break Next::Away,
                 Ok(()) = month.changed() => {
                     if let Some(month) = *month.borrow_and_update() {
                         months.abort_all();
@@ -508,7 +550,9 @@ async fn show_views(
             }
         };
         current.store(false, Relaxed);
-        if next == Next::Stop {
+        let on_purpose = matches!(next, Next::Stop | Next::Away);
+        if on_purpose {
+            let _ = steer_stop.send(true);
             let _ = clip_stop.send(true);
             let _ = preview_stop.send(true);
         }
@@ -520,9 +564,9 @@ async fn show_views(
         if next != Next::View {
             // A clip being saved is deleted, or completed as far as it got.
             let saved = async {
-                while next == Next::Stop && steering.join_next().await.is_some() {}
+                while on_purpose && steering.join_next().await.is_some() {}
                 while clips.join_next().await.is_some() {}
-                while next == Next::Stop && previews.join_next().await.is_some() {}
+                while on_purpose && previews.join_next().await.is_some() {}
             };
             let _ = timeout(Duration::from_secs(3), saved).await;
             return next;
@@ -661,7 +705,7 @@ pub fn start_decoder(
     sink: Arc<dyn Sink>,
 ) -> mpsc::Sender<Frame> {
     let (tx, rx) = mpsc::channel(100);
-    std::thread::spawn(move || decode(camera, squeezed, &screen, &*sink, rx));
+    std::thread::spawn(move || decode(camera, squeezed, &screen, &sink, rx));
     tx
 }
 
@@ -738,14 +782,47 @@ fn usual_shape(size: Option<(u16, u16)>) -> Option<(u32, u32)> {
     size.filter(|s| old.contains(s)).map(|_| (16, 9))
 }
 
+/// The frames since the last key frame, from which a new decoder can start at once.
+#[derive(Default)]
+struct Group(Vec<Frame>);
+
+impl Group {
+    fn add(&mut self, frame: &Frame) {
+        let key = frame.kind == FrameKind::VideoKey;
+        // More than usual would take too much memory, and too long to catch up.
+        if key || self.0.len() >= 300 {
+            self.0.clear();
+        }
+        if key || !self.0.is_empty() {
+            self.0.push(frame.clone());
+        }
+    }
+}
+
+enum Decoder {
+    Software(VideoDecoder),
+    Hardware(hardware::Decoder),
+}
+
+impl Decoder {
+    fn codec(&self) -> VideoCodec {
+        match self {
+            Self::Software(d) => d.codec(),
+            Self::Hardware(d) => d.codec(),
+        }
+    }
+}
+
 fn decode(
     camera: usize,
     squeezed: bool,
     screen: &Screen,
-    sink: &dyn Sink,
+    sink: &Arc<dyn Sink>,
     mut frames: mpsc::Receiver<Frame>,
 ) {
-    let mut decoder: Option<VideoDecoder> = None;
+    let mut decoder: Option<Decoder> = None;
+    let mut hardware = Some(None); // when it was asked last, or None if it is broken
+    let mut group = Group::default();
     let (mut sound, mut meter) = (Sound::default(), Meter::new());
     let mut noted = None;
     let mut note = |state: State, text: &'static str| {
@@ -762,39 +839,68 @@ fn decode(
     let mut last = Instant::now();
     while let Some(frame) = frames.blocking_recv() {
         if frame.kind.is_sound() {
-            sound.frame(camera, &frame, screen, sink);
+            sound.frame(camera, &frame, screen, &**sink);
             continue;
         }
         if !frame.kind.is_video() {
             continue;
         }
-        meter.frame(camera, &frame, sink);
+        meter.frame(camera, &frame, &**sink);
         if frame.extensions.encrypted {
             note(State::Problem, "Encrypted video is not supported");
             continue;
         }
-        if frame.kind == FrameKind::VideoKey {
-            let codec = frame.extensions.video_codec;
-            let changed =
-                codec.is_some_and(|c| decoder.as_ref().map(VideoDecoder::codec) != Some(c));
-            if let Some(codec) = codec.filter(|_| changed) {
+        if screen.saves_work {
+            group.add(&frame);
+            // The hardware has only a few decoders, for the cameras that are shown.
+            if screen.get(camera).0 == 0 {
+                decoder = None;
+                continue;
+            }
+        }
+        // The frames that a new decoder needs before this one.
+        let earlier = group.0.len().saturating_sub(1);
+        let key = match group.0.first() {
+            Some(first) if decoder.is_none() => Some(first),
+            _ => Some(&frame).filter(|f| f.kind == FrameKind::VideoKey),
+        };
+        if let Some((key, codec)) = key.and_then(|k| Some((k, k.extensions.video_codec?))) {
+            let size = key.extensions.size;
+            let shape = || screen.shape(camera).or(usual_shape(size));
+            let shape = squeezed.then(shape).flatten();
+            if decoder.as_ref().is_some_and(|d| d.codec() != codec) {
+                decoder = None;
+            }
+            // Another camera may have given one back.
+            let now = Some(hardware::given_back());
+            let on_hardware = matches!(decoder, Some(Decoder::Hardware(_)));
+            let mut new = decoder.is_none();
+            if !on_hardware && hardware.is_some_and(|asked| asked != now) {
+                hardware = Some(now);
+                if let Some(d) = hardware::Decoder::new(camera, codec, size, shape, sink) {
+                    decoder = Some(Decoder::Hardware(d));
+                    new = true;
+                }
+            }
+            if decoder.is_none() {
                 match VideoDecoder::new(codec) {
                     Ok(mut d) => {
-                        if squeezed {
-                            let shape = screen.shape(camera);
-                            d.set_shape(shape.or(usual_shape(frame.extensions.size)));
-                        }
-                        decoder = Some(d);
+                        d.set_shape(shape);
+                        decoder = Some(Decoder::Software(d));
                     }
-                    Err(_) => {
-                        decoder = None;
-                        note(State::Problem, "This video format is not supported");
-                    }
+                    Err(_) => note(State::Problem, "This video format is not supported"),
+                }
+            }
+            for frame in group.0.iter().take(if new { earlier } else { 0 }) {
+                match &mut decoder {
+                    Some(Decoder::Software(d)) => drop(d.decode(&frame.payload, (2, 2), false)),
+                    Some(Decoder::Hardware(d)) => drop(d.decode(&frame.payload, false, false)),
+                    None => {}
                 }
             }
         }
         // Nothing can be decoded before the first key frame.
-        let Some(decoder) = &mut decoder else {
+        let Some(running) = &mut decoder else {
             continue;
         };
         let full = screen.take_full(camera);
@@ -807,7 +913,24 @@ fn decode(
             last = Instant::now();
         }
         skipped = if show { 0 } else { skipped + 1 };
-        if let Ok(Some(picture)) = decoder.decode(&frame.payload, size, show) {
+        let software = match running {
+            Decoder::Software(d) => d,
+            Decoder::Hardware(d) => {
+                match d.decode(&frame.payload, show, full) {
+                    Ok(true) => note(State::Playing, ""),
+                    Ok(false) => {}
+                    Err(_) => {
+                        // Go on without it.
+                        (decoder, hardware) = (None, None);
+                        if full {
+                            screen.want_full(camera);
+                        }
+                    }
+                }
+                continue;
+            }
+        };
+        if let Ok(Some(picture)) = software.decode(&frame.payload, size, show) {
             note(State::Playing, "");
             sink(Event::Picture {
                 camera,
@@ -1123,6 +1246,7 @@ mod tests {
         clips: watch::Sender<Option<Arc<Clip>>>,
         previews: watch::Sender<Option<Preview>>,
         steers: watch::Sender<Option<Steer>>,
+        away: watch::Sender<bool>,
         stop: watch::Sender<bool>,
         task: tokio::task::JoinHandle<()>,
     }
@@ -1162,12 +1286,14 @@ mod tests {
         let (months, month) = watch::channel(None);
         let (clips, clip) = watch::channel(None);
         let (steers, steer) = watch::channel(None);
+        let (away, is_away) = watch::channel(false);
         let wishes = Wishes {
             view,
             month,
             clip,
             preview,
             steer,
+            away: is_away,
             stop: stopped,
         };
         let task = tokio::spawn(run(endpoint, credentials, screen.clone(), wishes, sink));
@@ -1180,6 +1306,7 @@ mod tests {
             clips,
             previews,
             steers,
+            away,
             stop,
             task,
         }
@@ -1224,6 +1351,40 @@ mod tests {
             last = Some(e);
         }
         assert!(matches!(last, Some(Event::Refused(reason)) if reason == "the password is wrong"));
+        assert_eq!(run.recorder.logins.load(Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn leaving_the_app_ends_the_connection_until_the_return() {
+        let mut run = start("secret").await;
+        run.pictures().await;
+        run.away.send(true).unwrap();
+        while !matches!(run.events.recv().await, Some(Event::Away)) {}
+        let count = |run: &Run| run.recorder.logins.load(Relaxed);
+        sleep(Duration::from_millis(300)).await;
+        assert_eq!((count(&run), run.recorder.stops.load(Relaxed)), (1, 2));
+        run.away.send(false).unwrap();
+        run.pictures().await;
+        assert_eq!(count(&run), 2);
+        // The app can also be closed while it is away.
+        run.away.send(true).unwrap();
+        while !matches!(run.events.recv().await, Some(Event::Away)) {}
+        run.stop.send(true).unwrap();
+        timeout(Duration::from_secs(5), run.task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(run.recorder.logins.load(Relaxed), 2);
+    }
+
+    #[tokio::test]
+    async fn a_new_password_is_tried_once_even_when_the_user_leaves() {
+        let mut run = start("wrong").await;
+        run.away.send(true).unwrap();
+        timeout(Duration::from_secs(10), &mut run.task)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(run.recorder.logins.load(Relaxed), 1);
     }
 
@@ -1405,6 +1566,44 @@ mod tests {
         let step = times[1] - times[0];
         // The next picture may be the first of the second recording.
         assert!(step == 40 || step > 50_000, "{times:?}");
+    }
+
+    #[test]
+    fn a_hidden_camera_comes_back_without_a_key_frame() {
+        let screen = Screen {
+            saves_work: true,
+            ..Screen::default()
+        };
+        let (tell, told) = std::sync::mpsc::channel();
+        let sink: Arc<dyn Sink> = Arc::new(move |e| {
+            if let Event::Picture { .. } = e {
+                let _ = tell.send(());
+            }
+        });
+        let mut reader = DhavReader::new();
+        let mut data = BytesMut::from(&video(0, Time(0)).concat()[..]);
+        let frames: Vec<Frame> = std::iter::from_fn(|| reader.read(&mut data)).collect();
+        let is_key = |f: &Frame| f.kind == FrameKind::VideoKey;
+        let next = frames.iter().skip(1).position(is_key).unwrap() + 1;
+        assert!(is_key(&frames[0]) && next >= 6, "{next}");
+        let (hidden, shown) = frames[..next].split_at(2);
+        let (tx, rx) = mpsc::channel(20);
+        std::thread::scope(|threads| {
+            screen.set(0, (0, 0));
+            threads.spawn(|| decode(0, false, &screen, &sink, rx));
+            hidden
+                .iter()
+                .for_each(|f| tx.blocking_send(f.clone()).unwrap());
+            let quiet = told.recv_timeout(Duration::from_millis(300));
+            assert!(quiet.is_err());
+            screen.set(0, (320, 240));
+            for f in shown {
+                std::thread::sleep(Duration::from_millis(20));
+                tx.blocking_send(f.clone()).unwrap();
+            }
+            drop(tx);
+            told.recv_timeout(Duration::from_secs(10)).unwrap();
+        });
     }
 
     #[tokio::test]

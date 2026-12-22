@@ -1,13 +1,15 @@
 //! New versions of the app: when to look for them, and what the window shows.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use dh_store::Settings;
 use dh_update::{Installed, New, Updater};
 
+use crate::system::{android, open};
 use crate::ui::{Dialog, UpdateState};
-use crate::{on_ui, open, App};
+use crate::{on_ui, App};
 
 /// Seconds between looking for new versions without being asked.
 const INTERVAL: u64 = 24 * 60 * 60;
@@ -23,7 +25,8 @@ pub struct Updates {
 
 impl Updates {
     pub fn new(server: Option<&str>) -> Self {
-        let installed = Installed::find();
+        let package = |folder: PathBuf| Installed::Package(folder.join("update.apk"));
+        let installed = dh_store::own_folder().map_or_else(Installed::find, package);
         let mut updater = Updater::new(installed.clone(), env!("CARGO_PKG_VERSION"));
         if let Some(server) = server {
             updater = updater.for_test(server);
@@ -120,6 +123,7 @@ impl App {
         self.window.set_update_part(0.0);
         self.window.set_update_state(UpdateState::Installing);
         let updater = self.updates.updater.clone();
+        let installed = self.updates.installed.clone();
         self.runtime.spawn_blocking(move || {
             let shown = std::sync::atomic::AtomicU32::new(0);
             let done = updater.install(move |part| {
@@ -129,8 +133,16 @@ impl App {
                     on_ui(move |app| app.window.set_update_part(part));
                 }
             });
+            let done = done.map_err(|e| e.to_string());
+            let done = done.and_then(|()| match (&installed, android()) {
+                (Installed::Package(file), Some(android)) => {
+                    // Still running afterwards, so the user has refused.
+                    android.install(file).map(|()| UpdateState::Available)
+                }
+                _ => Ok(UpdateState::Ready),
+            });
             on_ui(move |app| match done {
-                Ok(()) => app.window.set_update_state(UpdateState::Ready),
+                Ok(state) => app.window.set_update_state(state),
                 Err(e) => {
                     let text = format!("The new version was not installed: {e}");
                     app.window.set_update_note(text.into());

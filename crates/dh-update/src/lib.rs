@@ -2,7 +2,8 @@
 //!
 //! How that is done depends on how the app was installed: a Mac app is replaced
 //! as a whole, because its signature covers all of it; an AppImage is one file;
-//! on Windows the libraries beside the program change with it.
+//! on Windows the libraries beside the program change with it. On Android the
+//! file is only downloaded here, because the system itself installs it.
 
 #![forbid(unsafe_code)]
 
@@ -68,12 +69,16 @@ pub enum Installed {
     AppImage(PathBuf),
     /// A folder with the program and its libraries.
     Folder(PathBuf),
+    /// An Android app. [`Updater::install`] puts the new one at this path, for the
+    /// system to install.
+    Package(PathBuf),
     /// Built from source or installed by a package manager. Only told about new
     /// versions.
     Otherwise,
 }
 
 impl Installed {
+    /// Not for Android, where the app has to say where it may put files.
     pub fn find() -> Self {
         let Ok(program) = std::env::current_exe() else {
             return Self::Otherwise;
@@ -106,7 +111,7 @@ impl Installed {
             }
             Self::AppImage(file) => Command::new(file),
             Self::Folder(folder) => Command::new(folder.join(format!("{PROGRAM}.exe"))),
-            Self::Otherwise => return Ok(()),
+            Self::Package(_) | Self::Otherwise => return Ok(()),
         };
         command.spawn().map(drop)
     }
@@ -179,6 +184,9 @@ impl Updater {
 
     /// How the name of this platform's file ends in every release.
     fn file_name(&self) -> String {
+        if let Installed::Package(_) = self.installed {
+            return "-android.apk".into(); // one for all processors
+        }
         let windows = self.target.contains("windows");
         let kind = if windows { "zip" } else { "tar.gz" };
         format!("-{}.{kind}", self.target)
@@ -227,8 +235,12 @@ impl Updater {
                 progress(done as f32 / all as f32);
             }
         };
-        if let Installed::Folder(folder) = &self.installed {
-            return replace_folder(folder, &file, digest, progress);
+        match &self.installed {
+            Installed::Folder(folder) => return replace_folder(folder, &file, digest, progress),
+            // It may be there already, if the user was not sure the first time.
+            Installed::Package(package) if has_digest(package, digest)? => return Ok(()),
+            Installed::Package(package) => return download(&file, digest, package, progress),
+            _ => {}
         }
         let mut update = self.configure();
         // Exactly the version that was looked at.
@@ -248,7 +260,7 @@ impl Updater {
                     .bin_path_in_archive("ef-dahua.AppImage")
                     .bin_install_path(file);
             }
-            Installed::Folder(_) | Installed::Otherwise => return Err(Error::Unknown),
+            _ => return Err(Error::Unknown),
         }
         update.build()?.update()?;
         Ok(())
@@ -270,6 +282,27 @@ fn is_signed(app: &Path) -> self_update::Result<()> {
     }
 }
 
+/// Download a file. It is kept only if it is the one that was published.
+fn download(
+    file: &ReleaseAsset,
+    digest: &str,
+    to: &Path,
+    progress: impl Fn(u64, Option<u64>) + Send + Sync + 'static,
+) -> Result<(), Error> {
+    let mut download = Download::from_url(file.download_url());
+    download
+        .max_download_size(LARGEST)
+        .progress_callback(progress);
+    download.request_header("accept", "application/octet-stream");
+    let done = download.download_to(File::create(to)?);
+    if done.is_ok() && has_digest(to, digest)? {
+        return Ok(());
+    }
+    let _ = fs::remove_file(to);
+    done?;
+    Err(Error::Damaged)
+}
+
 /// Replace the files of a release one by one. Windows can move a library that is
 /// in use, but not delete it, so the old ones stay until [`clean_up`].
 fn replace_folder(
@@ -288,15 +321,7 @@ fn replace_folder(
     fs::create_dir_all(&leftovers).map_err(denied)?;
     let work = tempfile::tempdir_in(&leftovers).map_err(denied)?;
     let archive = work.path().join("release.zip");
-    let mut download = Download::from_url(file.download_url());
-    download
-        .max_download_size(LARGEST)
-        .progress_callback(progress);
-    download.request_header("accept", "application/octet-stream");
-    download.download_to(File::create(&archive)?)?;
-    if !sha256(&archive)?.eq_ignore_ascii_case(digest) {
-        return Err(Error::Damaged);
-    }
+    download(file, digest, &archive, progress)?;
     let new = work.path().join("new");
     Extract::from_source(&archive).extract_into(&new)?;
     let new = new.join(PROGRAM);
@@ -312,6 +337,10 @@ fn replace_folder(
     }
     moves.commit()?;
     Ok(())
+}
+
+fn has_digest(file: &Path, digest: &str) -> std::io::Result<bool> {
+    Ok(file.is_file() && sha256(file)?.eq_ignore_ascii_case(digest))
 }
 
 fn sha256(file: &Path) -> std::io::Result<String> {
@@ -334,8 +363,10 @@ pub fn clean_up(folder: &Path) {
 impl Updater {
     /// To be called when the app starts.
     pub fn clean_up(&self) {
-        if let Installed::Folder(folder) = &self.installed {
-            clean_up(folder);
+        match &self.installed {
+            Installed::Folder(folder) => clean_up(folder),
+            Installed::Package(package) => drop(fs::remove_file(package)),
+            _ => {}
         }
     }
 }

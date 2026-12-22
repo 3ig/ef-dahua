@@ -1,27 +1,36 @@
-// The window. What the controls do is in `main.rs`.
+// The window. What the controls do is in `lib.rs`.
 
-import { Theme, Tips } from "theme.slint";
+import { Theme, Form, Tips, Remote } from "theme.slint";
 import { Icon, Label, Figures, Heading, IconButton, TextButton, Choice, Dot, Line, Spinner } from "widgets.slint";
 import { Camera, CameraTile, TileState } from "tile.slint";
 import { Timeline, Span } from "timeline.slint";
 import { Sidebar, DeviceRow, Link, Web } from "sidebar.slint";
+import { DayButtons, PlayButtons, PositionText, LengthChoice, LengthButton } from "playback.slint";
 import { DeviceDialog, PasswordDialog, RemoveDialog, OlderDialog, AboutDialog, UpdateState, CalendarDialog, ClipDialog, KeysDialog, Day } from "dialogs.slint";
 
-export { Theme, Camera, TileState, Span, DeviceRow, Link, Web, Day, UpdateState }
+export { Theme, Form, Remote, Camera, TileState, Span, DeviceRow, Link, Web, Day, UpdateState }
 
 export enum Dialog { none, add, edit, password, remove, calendar, clip, keys, older, about }
 // An unused place in the grid, in parts of it.
 export struct Cell { x: float, y: float, width: float, height: float }
+
+component GridChoice inherits Choice {
+    in property <bool> few; // only columns of the same width
+    tips: root.few ? ["Fit the screen", "One column", "2 columns", "3 columns", "4 columns"]
+        : ["Fit all cameras", "One camera", "2 × 2", "3 × 3", "4 × 4", "One large, five small", "One large, seven small"];
+    keys: ["0", "1", "2", "3", "4", "5", "6"];
+    icons: [@image-url("icons/auto.svg"), @image-url("icons/grid-1.svg"), @image-url("icons/grid-2.svg"), @image-url("icons/grid-3.svg"), @image-url("icons/grid-4.svg"), @image-url("icons/focus-5.svg"), @image-url("icons/focus-7.svg")];
+}
 
 export component MainWindow inherits Window {
     title: "ef-dahua";
     icon: @image-url("../../../packaging/icon.png");
     preferred-width: 1280px;
     preferred-height: 800px;
-    min-width: 920px;
-    min-height: 560px;
+    min-width: Theme.form != Form.desktop ? 0px : 920px;
+    min-height: Theme.form != Form.desktop ? 0px : 560px;
     background: Theme.canvas;
-    default-font-size: 13px;
+    default-font-size: Theme.font(13px);
 
     in property <[DeviceRow]> devices;
     in property <[Camera]> cameras;
@@ -36,6 +45,7 @@ export component MainWindow inherits Window {
     in property <bool> substream; // for live view only
     in property <int> grid; // as in `layout.rs`
     in property <bool> expanded;
+    in property <float> content: 1; // height of the cameras, in parts of the room for them
     in property <int> audible: -1;
     in-out property <bool> theater;
     in-out property <bool> sidebar: true;
@@ -55,6 +65,7 @@ export component MainWindow inherits Window {
     in property <[Span]> marks;
     in property <[int]> causes; // that occur, for the legend
     in property <[string]> lanes;
+    in property <int> selected-lane;
     in property <float> position: -1; // seconds after midnight
     in property <string> position-text;
     in property <bool> playing;
@@ -127,15 +138,58 @@ export component MainWindow inherits Window {
     callback end-notice(); // cancels saving, or hides the text
     callback open-folder();
     callback leave(); // Esc
+    callback put-away(); // the app itself, on Android
+    // For a remote control, with directions as in `Remote`.
+    callback enter(int); // focus a control of the group in front, by its number
+    callback settle(int); // the same, unless the focus is there already
+    callback remember-focus();
+    callback restore-focus() -> bool;
+    callback neighbour(int) -> bool; // select the camera in that direction
 
     property <bool> chrome: !root.theater;
+    // Parts of the screen that belong to the system, on a phone. A TV may cut its edges off.
+    property <length> left: !root.chrome ? 0px : Theme.touch ? root.safe-area-insets.left : Theme.tv ? 36px : 0px;
+    property <length> right: !root.chrome ? 0px : Theme.touch ? root.safe-area-insets.right : Theme.tv ? 36px : 0px;
+    property <length> top: !root.chrome ? 0px : Theme.touch ? root.safe-area-insets.top : Theme.tv ? 14px : 0px;
+    property <length> bottom: !root.chrome ? 0px : Theme.touch ? root.safe-area-insets.bottom : Theme.tv ? 14px : 0px;
+    // The sidebar covers the cameras when both do not fit.
+    property <bool> drawer: Theme.tv || (Theme.touch && (root.width < 1000px || root.height < 500px));
+    // Then the cameras are in columns that scroll.
+    out property <bool> upright: Theme.touch && root.height > root.width;
+    property <bool> grid-open;
+    property <length> beside: root.drawer || !root.sidebar ? root.left : 0px; // the sidebar has it otherwise
+    property <int> steered: -1; // the camera whose controls are open
     // Room beside the sidebar. The bars leave out what does not fit.
-    property <length> room: root.width - (root.sidebar && root.chrome ? Theme.sidebar : 0px);
+    property <length> room: root.width - root.left - root.right - (root.sidebar && root.chrome && !root.drawer ? Theme.sidebar : 0px);
     property <bool> narrow: root.room < 900px;
+    property <bool> short: root.room < (Theme.form != Form.desktop ? 1060px : 900px); // one button each for speed and length
+    property <bool> rows: Theme.touch && root.room < 700px; // the bar below recordings has two
     property <bool> connected: root.cameras.length > 0;
 
     function set-theater(on: bool) { root.theater = on; root.theater-changed(); }
+    function end-steering() { root.steer(root.steered, -1, 0); root.steered = -1; }
     function close-dialog() { root.dialog = Dialog.none; }
+
+    // On a TV: the buttons of the enlarged camera are open.
+    property <bool> acting;
+    function is-arrow(key: string) -> bool {
+        return key == Key.UpArrow || key == Key.DownArrow || key == Key.LeftArrow || key == Key.RightArrow;
+    }
+    function direction(key: string) -> int {
+        return key == Key.UpArrow ? 0 : key == Key.DownArrow ? 1 : key == Key.LeftArrow ? 2 : 3;
+    }
+    // Where the focus belongs when nothing else has it.
+    public function home() {
+        if (!Theme.tv) { keys.focus(); return; }
+        Tips.text = "";
+        if (root.dialog != Dialog.none || (root.sidebar && root.chrome)) { root.settle(1); }
+        else if (root.steered >= 0 || root.acting) { root.settle(0); }
+        else if (root.connected) { cameras-keys.focus(); }
+        else { keys.focus(); }
+    }
+    changed expanded => { root.acting = false; }
+    changed sidebar => { if (Theme.tv) { root.home(); } }
+    changed theater => { if (Theme.tv) { root.home(); } }
 
     // Also called for keys that have these letters only on Latin keyboards.
     public function letter(text: string) -> bool {
@@ -151,7 +205,18 @@ export component MainWindow inherits Window {
         return false;
     }
 
-    changed dialog => { if (root.dialog == Dialog.none) { keys.focus(); } }
+    changed connected => {
+        root.steered = -1;
+        root.acting = false;
+        root.grid-open = false;
+        if (root.drawer && root.connected) { root.sidebar = false; }
+    }
+    changed link => { if (root.drawer && root.link == Link.none) { root.sidebar = true; } }
+    changed dialog => {
+        if (Theme.tv && root.dialog != Dialog.none) { root.remember-focus(); }
+        if (Theme.tv && root.dialog == Dialog.none && root.restore-focus()) { return; }
+        if (Theme.tv || root.dialog == Dialog.none) { root.home(); }
+    }
     forward-focus: keys;
     init => { keys.focus(); }
 
@@ -194,8 +259,15 @@ export component MainWindow inherits Window {
 
     keys := FocusScope {
         key-pressed(event) => {
+            if (Theme.tv && root.is-arrow(event.text)) {
+                if (!Remote.go(root.direction(event.text)) && event.text == Key.RightArrow && !event.repeat
+                    && root.dialog == Dialog.none && root.link != Link.none) {
+                    root.sidebar = false;
+                }
+                return accept;
+            }
             if (root.dialog != Dialog.none) {
-                if (event.text == Key.Escape) { root.close-dialog(); return accept; }
+                if (event.text == Key.Escape || event.text == Key.Back) { root.close-dialog(); return accept; }
                 return reject;
             }
             if (event.modifiers.control || event.modifiers.meta || event.modifiers.alt) { return reject; }
@@ -206,6 +278,19 @@ export component MainWindow inherits Window {
                 if (root.theater) { root.set-theater(false); } else { root.leave(); }
                 return accept;
             }
+            if (event.text == Key.Back) {
+                if (root.grid-open) { root.grid-open = false; }
+                else if (root.drawer && root.sidebar && root.chrome && root.link != Link.none) { root.sidebar = false; }
+                else if (root.steered >= 0 && !root.recordings-mode && root.cameras[root.steered].shown) { root.end-steering(); if (Theme.tv) { root.enter(2); } }
+                else if (root.acting) { root.acting = false; root.home(); }
+                else if (Theme.tv && root.connected && !cameras-keys.has-focus) { root.home(); }
+                else if (Theme.tv && root.link == Link.connecting) { root.disconnect(); }
+                else if (root.theater) { root.set-theater(false); }
+                else if (root.expanded) { root.leave(); }
+                else if (root.recordings-mode) { root.show-recordings(false); }
+                else { root.put-away(); }
+                return accept;
+            }
             if (event.text == " ") { root.toggle-play(); return accept; }
             if (event.text == Key.Return) { root.expand(-1); return accept; }
             if (root.letter(event.text.to-lowercase())) { return accept; }
@@ -214,50 +299,24 @@ export component MainWindow inherits Window {
             return reject;
         }
 
-        HorizontalLayout {
-            x: 0px; // the window does not take its size from this
+        Rectangle {
+            // The window does not take its size from this.
+            x: root.drawer ? 0px : sidebar.width;
             y: 0px;
-            width: parent.width;
+            width: parent.width - self.x;
             height: parent.height;
-            sidebar := Sidebar {
-                property <bool> open: root.sidebar && root.chrome;
-                width: self.open ? self.full-width : 0px;
-                animate width { duration: Theme.smooth; easing: ease-out; }
-                visible: self.width > 0px;
-                devices: root.devices;
-                cameras: root.cameras;
-                link: root.link;
-                route: root.route;
-                choosing: root.recordings-mode;
-                enabled: root.dialog == Dialog.none;
-                warning: root.warning;
-                add => { root.dialog-message = ""; root.dialog = Dialog.add; }
-                connect(id) => { root.connect(id); }
-                disconnect => { root.disconnect(); }
-                remove(id) => { root.ask-remove(id); }
-                edit(id) => { root.ask-edit(id); }
-                open-web(id) => { root.open-web(id); }
-                camera-clicked(i) => { root.camera-clicked(i); }
-                all-cameras => { root.all-cameras(); }
-                dismiss-warning => { root.warning = ""; }
-                version: root.version;
-                new-version: root.new-version;
-                about => { root.dialog = Dialog.about; }
-            }
-
             VerticalLayout {
-                horizontal-stretch: 1;
-
                 if root.chrome: Rectangle {
-                    height: 44px;
+                    height: root.top + Theme.control + (Theme.form != Form.desktop ? 8px : 12px);
                     background: Theme.panel;
                     WindowMoveArea { }
                     HorizontalLayout {
-                        padding: 6px;
+                        padding: Theme.form != Form.desktop ? 4px : 6px;
+                        padding-top: self.padding-bottom + root.top;
                         // Room for the window's own buttons.
-                        padding-left: Theme.mac && sidebar.width < 80px ? 84px - sidebar.width : 8px;
-                        padding-right: 8px;
-                        spacing: 8px;
+                        padding-left: Theme.mac && sidebar.width < 80px ? 84px - sidebar.width : root.beside + 8px;
+                        padding-right: root.right + 8px;
+                        spacing: Theme.touch && root.room < 500px ? 4px : 8px;
                         IconButton {
                             icon: @image-url("icons/sidebar.svg");
                             tip: root.sidebar ? "Hide sidebar" : "Show sidebar";
@@ -294,118 +353,167 @@ export component MainWindow inherits Window {
                             chosen: root.substream ? 1 : 0;
                             choose(i) => { root.use-substream(i == 1); }
                         }
-                        if root.connected: Choice {
+                        if root.connected && Theme.touch: IconButton {
+                            icon: @image-url("icons/grid-2.svg");
+                            tip: "Arrange the cameras";
+                            active: root.grid-open;
+                            clicked => { root.grid-open = !root.grid-open; }
+                        }
+                        if root.connected && !Theme.touch: GridChoice {
                             cell: root.narrow ? 28px : 32px;
-                            tips: ["Fit all cameras", "One camera", "2 × 2", "3 × 3", "4 × 4", "One large, five small", "One large, seven small"];
-                            keys: ["0", "1", "2", "3", "4", "5", "6"];
-                            icons: [@image-url("icons/auto.svg"), @image-url("icons/grid-1.svg"), @image-url("icons/grid-2.svg"), @image-url("icons/grid-3.svg"), @image-url("icons/grid-4.svg"), @image-url("icons/focus-5.svg"), @image-url("icons/focus-7.svg")];
                             chosen: root.grid;
                             choose(i) => { root.choose-grid(i); }
                         }
-                        IconButton { icon: @image-url("icons/keyboard.svg"); tip: "Keyboard shortcuts"; key: "?"; enabled: root.dialog == Dialog.none; clicked => { root.dialog = Dialog.keys; } }
-                        IconButton { icon: @image-url("icons/theater.svg"); tip: "Only the video, full screen"; key: "F"; clicked => { root.set-theater(true); } }
+                        if Theme.form == Form.desktop: IconButton { icon: @image-url("icons/keyboard.svg"); tip: "Keyboard shortcuts"; key: "?"; enabled: root.dialog == Dialog.none; clicked => { root.dialog = Dialog.keys; } }
+                        if !Theme.touch: IconButton { icon: @image-url("icons/theater.svg"); tip: "Only the video, full screen"; key: "F"; clicked => { root.set-theater(true); } }
                     }
                     Line { y: parent.height - 1px; height: 1px; }
                 }
 
-                area := Rectangle {
-                    property <length> gap: root.theater ? 0px : 4px;
+                HorizontalLayout {
                     vertical-stretch: 1;
-                    background: root.theater ? black : Theme.canvas;
-                    clip: true;
-                    changed width => { root.area-changed(self.width, self.height); }
-                    changed height => { root.area-changed(self.width, self.height); }
-                    TouchArea { double-clicked => { if (root.expanded) { root.leave(); } } }
-
-                    for cell in root.free-cells: Rectangle {
-                        x: cell.x * (area.width - area.gap) + area.gap;
-                        y: cell.y * (area.height - area.gap) + area.gap;
-                        width: cell.width * (area.width - area.gap) - area.gap;
-                        height: cell.height * (area.height - area.gap) - area.gap;
-                        border-radius: Theme.radius;
-                        border-width: 1px;
-                        border-color: Theme.panel;
-                    }
-                    for camera[i] in root.cameras: Rectangle {
-                        // Moves when the grid changes, but not when the window does.
-                        property <float> left: camera.x;
-                        property <float> top: camera.y;
-                        property <float> wide: camera.width;
-                        property <float> high: camera.height;
-                        animate left, top, wide, high { duration: Theme.smooth; easing: ease-out; }
-                        x: self.left * (area.width - area.gap) + area.gap;
-                        y: self.top * (area.height - area.gap) + area.gap;
-                        width: self.wide * (area.width - area.gap) - area.gap;
-                        height: self.high * (area.height - area.gap) - area.gap;
-                        visible: camera.shown;
-                        CameraTile {
-                            camera: camera;
-                            picture: root.pictures[i];
-                            live: !root.recordings-mode;
-                            expanded: root.expanded;
-                            audible: root.audible == i;
-                            selected => { root.select(i); keys.focus(); }
-                            expand => { root.expand(i); }
-                            snapshot => { root.snapshot(i); }
-                            toggle-sound => { root.toggle-sound(i); }
-                            steer(motion, speed) => { root.steer(i, motion, speed); }
-                            preset(n) => { root.preset(i, n); }
-                            zoomed(factor) => { root.zoomed(i, factor); }
+                    // On a TV the pictures may reach its edges.
+                    padding-left: Theme.tv ? 0px : root.beside;
+                    padding-right: Theme.tv ? 0px : root.right;
+                    padding-bottom: Theme.tv || (root.recordings-mode && root.connected) ? 0px : root.bottom;
+                    area := Rectangle {
+                        property <length> gap: root.theater ? 0px : 4px;
+                        property <length> all: self.height * root.content; // the height of all cameras
+                        vertical-stretch: 1;
+                        background: root.theater ? black : Theme.canvas;
+                        clip: true;
+                        changed width => { root.area-changed(self.width, self.height); }
+                        property <bool> upright: root.upright;
+                        changed upright => { root.area-changed(self.width, self.height); }
+                        changed height => { root.area-changed(self.width, self.height); }
+                        // On a TV the arrows go from camera to camera.
+                        cameras-keys := FocusScope {
+                            enabled: Theme.tv && root.connected;
+                            focus-on-click: false;
+                            key-pressed(event) => {
+                                if (root.is-arrow(event.text)) {
+                                    if (root.expanded) {
+                                        if (event.text == Key.LeftArrow) { root.arrow(-1); return accept; }
+                                        if (event.text == Key.RightArrow) { root.arrow(1); return accept; }
+                                    } else if (root.neighbour(root.direction(event.text))) {
+                                        return accept;
+                                    }
+                                    if (event.repeat) { return accept; }
+                                    if (event.text == Key.LeftArrow && root.chrome) { root.sidebar = true; return accept; }
+                                    return reject;
+                                }
+                                if (event.text == Key.Return) {
+                                    if (event.repeat) { return accept; }
+                                    if (root.expanded) { root.acting = true; root.home(); } else { root.expand(-1); }
+                                    return accept;
+                                }
+                                return reject;
+                            }
                         }
-                    }
+                        TouchArea { double-clicked => { if (root.expanded) { root.leave(); } } }
 
-                    if !root.connected: VerticalLayout {
-                        alignment: center;
-                        spacing: 14px;
-                        HorizontalLayout {
+                        cameras-view := Flickable {
+                            content-width: self.width;
+                            content-height: area.all;
+                            for cell in root.free-cells: Rectangle {
+                                x: cell.x * (area.width - area.gap) + area.gap;
+                                y: cell.y * (area.height - area.gap) + area.gap;
+                                width: cell.width * (area.width - area.gap) - area.gap;
+                                height: cell.height * (area.height - area.gap) - area.gap;
+                                border-radius: Theme.radius;
+                                border-width: 1px;
+                                border-color: Theme.panel;
+                            }
+                            for camera[i] in root.cameras: Rectangle {
+                                // Moves when the grid changes, but not when the window does.
+                                property <float> left: camera.x;
+                                property <float> top: camera.y;
+                                property <float> wide: camera.width;
+                                property <float> high: camera.height;
+                                animate left, top, wide, high { duration: Theme.smooth; easing: ease-out; }
+                                x: self.left * (area.width - area.gap) + area.gap;
+                                y: self.top * (area.height - area.gap) + area.gap;
+                                width: self.wide * (area.width - area.gap) - area.gap;
+                                height: self.high * (area.height - area.gap) - area.gap;
+                                visible: camera.shown;
+                                CameraTile {
+                                    camera: camera;
+                                    picture: root.pictures[i];
+                                    live: !root.recordings-mode;
+                                    expanded: root.expanded;
+                                    steering: root.steered == i;
+                                    acting: root.acting && root.expanded && camera.shown;
+                                    dimmed: Theme.tv && !cameras-keys.has-focus;
+                                    more-controls => { root.enter(1); }
+                                    released => { root.enter(1); }
+                                    toggle-steering => { if (root.steered == i) { root.end-steering(); } else { root.steered = i; root.steer(i, -1, 0); } }
+                                    audible: root.audible == i;
+                                    selected => { root.select(i); root.home(); }
+                                    expand => { root.expand(i); }
+                                    snapshot => { root.snapshot(i); }
+                                    toggle-sound => { root.toggle-sound(i); }
+                                    steer(motion, speed) => { root.steer(i, motion, speed); }
+                                    preset(n) => { root.preset(i, n); }
+                                    zoomed(factor) => { root.zoomed(i, factor); }
+                                }
+                            }
+
+                        }
+
+                        if !root.connected: VerticalLayout {
                             alignment: center;
-                            if root.link == Link.none: Icon { source: @image-url("icons/live.svg"); size: 40px; color: Theme.surface-strong; }
-                            if root.link != Link.none: Spinner { }
+                            spacing: 14px;
+                            HorizontalLayout {
+                                alignment: center;
+                                if root.link == Link.none: Icon { source: @image-url("icons/live.svg"); size: 40px; color: Theme.surface-strong; }
+                                if root.link != Link.none: Spinner { }
+                            }
+                            Text {
+                                text: root.status != "" ? root.status : root.devices.length == 0 ? "No devices yet" : "Choose a device to watch";
+                                color: root.link == Link.none && root.status != "" ? Theme.text : Theme.text-dim;
+                                font-size: Theme.font(15px);
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                            if root.devices.length == 0 && root.link == Link.none: HorizontalLayout {
+                                alignment: center;
+                                TextButton { text: "Add device"; primary: true; enabled: root.dialog == Dialog.none; clicked => { root.dialog-message = ""; root.dialog = Dialog.add; } }
+                            }
                         }
-                        Text {
-                            text: root.status != "" ? root.status : root.devices.length == 0 ? "No devices yet" : "Choose a device to watch";
-                            color: root.link == Link.none && root.status != "" ? Theme.text : Theme.text-dim;
-                            font-size: 15px;
-                            horizontal-alignment: center;
-                            wrap: word-wrap;
-                        }
-                        if root.devices.length == 0 && root.link == Link.none: HorizontalLayout {
-                            alignment: center;
-                            TextButton { text: "Add device"; primary: true; enabled: root.dialog == Dialog.none; clicked => { root.dialog-message = ""; root.dialog = Dialog.add; } }
+
+                        // Something saved, or being saved.
+                        if root.notice != "": Rectangle {
+                            width: min(area.width - 24px, message.preferred-width);
+                            height: 44px;
+                            y: area.height - self.height - 16px;
+                            background: Theme.panel;
+                            border-radius: Theme.radius;
+                            border-width: 1px;
+                            border-color: Theme.surface-strong;
+                            drop-shadow-blur: 20px;
+                            drop-shadow-color: #00000090;
+                            TouchArea { }
+                            message := HorizontalLayout {
+                                padding: 6px;
+                                padding-left: 14px;
+                                spacing: 8px;
+                                Text { text: root.notice; color: Theme.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                                if root.notice-folder: TextButton { text: Theme.form == Form.desktop ? "Open folder" : "Show"; clicked => { root.open-folder(); } }
+                                if root.notice-part >= 0: TextButton { text: "Cancel"; clicked => { root.end-notice(); } }
+                                if root.notice-part < 0: IconButton { icon: @image-url("icons/close.svg"); icon-size: 14px; name: "Close"; clicked => { root.end-notice(); } }
+                            }
+                            if root.notice-part >= 0: Rectangle {
+                                x: 8px;
+                                y: parent.height - 3px;
+                                width: (parent.width - 16px) * root.notice-part;
+                                height: 2px;
+                                border-radius: 1px;
+                                background: Theme.accent;
+                                animate width { duration: Theme.smooth; }
+                            }
                         }
                     }
 
-                    // Something saved, or being saved.
-                    if root.notice != "": Rectangle {
-                        width: min(area.width - 24px, message.preferred-width);
-                        height: 44px;
-                        y: area.height - self.height - 16px;
-                        background: Theme.panel;
-                        border-radius: Theme.radius;
-                        border-width: 1px;
-                        border-color: Theme.surface-strong;
-                        drop-shadow-blur: 20px;
-                        drop-shadow-color: #00000090;
-                        TouchArea { }
-                        message := HorizontalLayout {
-                            padding: 6px;
-                            padding-left: 14px;
-                            spacing: 8px;
-                            Text { text: root.notice; color: Theme.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                            if root.notice-folder: TextButton { text: "Open folder"; clicked => { root.open-folder(); } }
-                            if root.notice-part >= 0: TextButton { text: "Cancel"; clicked => { root.end-notice(); } }
-                            if root.notice-part < 0: IconButton { icon: @image-url("icons/close.svg"); icon-size: 14px; name: "Close"; clicked => { root.end-notice(); } }
-                        }
-                        if root.notice-part >= 0: Rectangle {
-                            x: 8px;
-                            y: parent.height - 3px;
-                            width: (parent.width - 16px) * root.notice-part;
-                            height: 2px;
-                            border-radius: 1px;
-                            background: Theme.accent;
-                            animate width { duration: Theme.smooth; }
-                        }
-                    }
                 }
 
                 if root.recordings-mode && root.connected && root.chrome: VerticalLayout {
@@ -413,43 +521,29 @@ export component MainWindow inherits Window {
                         background: Theme.panel;
                         Line { y: 0px; height: 1px; }
                         VerticalLayout {
+                            padding-left: Theme.tv ? 0px : root.beside;
+                            padding-right: root.right;
+                            padding-bottom: root.bottom;
                             HorizontalLayout {
-                                height: 48px;
-                                padding: 8px;
-                                spacing: 10px;
-                                HorizontalLayout {
-                                    IconButton { icon: @image-url("icons/left.svg"); tip: "Previous day"; clicked => { root.move-day(-1); } }
-                                    TextButton {
-                                        text: root.day-text;
-                                        tip: "Choose a day";
-                                        name: "Choose a day, now " + root.day-text;
-                                        width: 128px;
-                                        enabled: root.dialog == Dialog.none;
-                                        clicked => { root.open-calendar(); }
-                                    }
-                                    IconButton { icon: @image-url("icons/right.svg"); tip: "Next day"; clicked => { root.move-day(1); } }
-                                    if root.room > 700px: IconButton { icon: @image-url("icons/today.svg"); tip: "Today"; clicked => { root.move-day(0); } }
+                                height: Theme.control + (Theme.form != Form.desktop ? 8px : 16px);
+                                padding: Theme.form != Form.desktop ? 4px : 8px;
+                                padding-left: self.padding-top + (Theme.tv ? root.left : 0px);
+                                spacing: root.rows ? 4px : 10px;
+                                DayButtons {
+                                    day: root.day-text;
+                                    with-today: root.room > (Theme.touch ? 480px : 700px);
+                                    enabled: root.dialog == Dialog.none;
+                                    move(by) => { root.move-day(by); }
+                                    choose => { root.open-calendar(); }
                                 }
-                                HorizontalLayout {
-                                    spacing: 2px;
-                                    IconButton { icon: @image-url("icons/back.svg"); tip: "5 seconds back"; key: "←"; enabled: root.position >= 0; clicked => { root.skip(-5); } }
-                                    IconButton {
-                                        icon: root.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
-                                        tip: root.playing ? "Pause" : "Play";
-                                        key: "Space";
-                                        primary: true;
-                                        width: 40px;
-                                        enabled: root.playing || root.spans.length > 0;
-                                        clicked => { root.toggle-play(); }
-                                    }
-                                    IconButton { icon: @image-url("icons/forward.svg"); tip: "5 seconds forward"; key: "→"; enabled: root.position >= 0; clicked => { root.skip(5); } }
+                                if !root.rows: PlayButtons {
+                                    playing: root.playing;
+                                    playable: root.spans.length > 0;
+                                    placed: root.position >= 0;
+                                    toggle => { root.toggle-play(); }
+                                    skip(seconds) => { root.skip(seconds); }
                                 }
-                                Figures {
-                                    text: root.position-text != "" ? root.position-text : "--:--:--";
-                                    color: root.position-text != "" ? Theme.text : Theme.text-faint;
-                                    font-size: 14px;
-                                    width: 108px;
-                                }
+                                if !root.rows: PositionText { position: root.position-text; }
                                 HorizontalLayout {
                                     horizontal-stretch: 1;
                                     spacing: 10px;
@@ -459,31 +553,53 @@ export component MainWindow inherits Window {
                                             alignment: center;
                                             Rectangle { width: 8px; height: 8px; border-radius: 2px; background: Theme.cause(cause); }
                                         }
-                                        Label { text: Theme.cause-name(cause); font-size: 11px; }
+                                        Label { text: Theme.cause-name(cause); font-size: Theme.font(11px); }
                                     }
-                                    Label { text: root.day-note; horizontal-stretch: 1; min-width: 0px; overflow: elide; }
+                                    Label { text: root.rows ? "" : root.day-note; horizontal-stretch: 1; min-width: 0px; overflow: elide; }
                                 }
-                                if root.narrow: TextButton {
+                                if root.short: TextButton {
                                     text: root.speeds[root.speed];
-                                    tip: "Speed: click for the next one";
-                                    width: 48px;
+                                    tip: Theme.form == Form.desktop ? "Speed: click for the next one" : "Speed";
+                                    width: Theme.form != Form.desktop ? 56px : 48px;
                                     clicked => { root.choose-speed(mod(root.speed + 1, root.speeds.length)); }
                                 }
-                                if !root.narrow: Choice { cell: 30px; figures: true; names: root.speeds; tips: ["Half speed", "Normal speed", "2 times as fast", "4 times as fast", "8 times as fast"]; chosen: root.speed; choose(i) => { root.choose-speed(i); } }
-                                if root.room > 740px: Choice {
-                                    property <float> length: timeline.length;
-                                    cell: 34px;
-                                    figures: true;
-                                    names: ["24h", "1h", "15m", "1m"];
-                                    tips: ["Whole day", "One hour", "15 minutes", "One minute"];
-                                    chosen: self.length > 86000 ? 0 : self.length == 3600 ? 1 : self.length == 900 ? 2 : self.length == 60 ? 3 : -1;
-                                    choose(i) => {
-                                        timeline.show([86400, 3600, 900, 60][i], root.position >= 0 ? root.position : timeline.from + timeline.length / 2);
-                                    }
-                                }
+                                if !root.short: Choice { cell: 30px; figures: true; names: root.speeds; tips: ["Half speed", "Normal speed", "2 times as fast", "4 times as fast", "8 times as fast"]; chosen: root.speed; choose(i) => { root.choose-speed(i); } }
+                                if Theme.form != Form.desktop && root.short && !root.rows: LengthButton { length: timeline.length; show(length) => { timeline.show(length, root.position >= 0 ? root.position : timeline.from + timeline.length / 2); } }
+                                if Theme.form != Form.desktop ? !root.short : root.room > 740px: LengthChoice { length: timeline.length; show(length) => { timeline.show(length, root.position >= 0 ? root.position : timeline.from + timeline.length / 2); } }
                                 IconButton { icon: @image-url("icons/save.svg"); tip: "Save clip"; key: Theme.mac ? "⌘E" : ""; enabled: root.dialog == Dialog.none && root.notice-part < 0 && root.spans.length > 0; clicked => { root.open-clip(); } }
                             }
+                            if root.rows: HorizontalLayout {
+                                height: Theme.control + 4px;
+                                padding-left: 12px;
+                                padding-right: 4px;
+                                PositionText { position: root.position-text; }
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    PlayButtons {
+                                        playing: root.playing;
+                                        playable: root.spans.length > 0;
+                                        placed: root.position >= 0;
+                                        toggle => { root.toggle-play(); }
+                                        skip(seconds) => { root.skip(seconds); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    width: 108px;
+                                    alignment: end;
+                                    LengthButton { length: timeline.length; show(length) => { timeline.show(length, root.position >= 0 ? root.position : timeline.from + timeline.length / 2); } }
+                                }
+                            }
+                            if root.rows && root.day-note != "": Label {
+                                text: root.day-note;
+                                height: 24px;
+                                horizontal-alignment: center;
+                                overflow: elide;
+                            }
                             timeline := Timeline {
+                                dense: Theme.tv || (Theme.touch && root.height < 500px);
+                                inset: Theme.tv ? root.left : 0px;
+                                lane: root.selected-lane;
                                 spans: root.spans;
                                 marks: root.marks;
                                 lanes: root.lanes;
@@ -496,6 +612,67 @@ export component MainWindow inherits Window {
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // What is behind an open drawer.
+        if root.drawer && root.sidebar && root.chrome: TouchArea {
+            clicked => { root.sidebar = false; }
+            Rectangle { background: #050608A6; }
+        }
+        sidebar := Sidebar {
+            property <bool> open: root.sidebar && root.chrome;
+            x: 0px;
+            y: 0px;
+            height: parent.height;
+            full-width: root.drawer ? min(340px + root.left, root.width - 48px) : Theme.sidebar + root.left;
+            inset-left: root.left;
+            inset-top: root.top;
+            inset-bottom: root.bottom;
+            width: self.open ? self.full-width : 0px;
+            animate width { duration: Theme.tv ? 0ms : Theme.smooth; easing: ease-out; } // the focus goes there at once
+            visible: self.width > 0px;
+            devices: root.devices;
+            cameras: root.cameras;
+            link: root.link;
+            route: root.route;
+            choosing: root.recordings-mode;
+            enabled: root.dialog == Dialog.none;
+            warning: root.warning;
+            add => { root.dialog-message = ""; root.dialog = Dialog.add; }
+            connect(id) => { if (root.drawer) { root.sidebar = false; } root.connect(id); }
+            disconnect => { root.disconnect(); }
+            remove(id) => { root.ask-remove(id); }
+            edit(id) => { root.ask-edit(id); }
+            open-web(id) => { root.open-web(id); }
+            camera-clicked(i) => { if (root.drawer && !root.recordings-mode) { root.sidebar = false; } root.camera-clicked(i); }
+            all-cameras => { root.all-cameras(); }
+            dismiss-warning => { root.warning = ""; }
+            version: root.version;
+            new-version: root.new-version;
+            about => { root.dialog = Dialog.about; }
+        }
+
+        // Choices that do not fit in the bar.
+        if root.grid-open: TouchArea {
+            clicked => { root.grid-open = false; }
+            Rectangle {
+                x: parent.width - self.width - root.right - 8px;
+                y: root.top + Theme.control + 12px;
+                width: grids.preferred-width;
+                height: grids.preferred-height;
+                background: Theme.panel;
+                border-radius: Theme.radius;
+                border-width: 1px;
+                border-color: Theme.surface-strong;
+                drop-shadow-blur: 20px;
+                drop-shadow-color: #00000090;
+                grids := VerticalLayout {
+                    padding: 8px;
+                    spacing: 8px;
+                    GridChoice { few: root.upright; chosen: root.grid; choose(i) => { root.grid-open = false; root.choose-grid(i); } }
+                    TextButton { text: "Only the video"; has-icon: true; icon: @image-url("icons/theater.svg"); clicked => { root.grid-open = false; root.set-theater(true); } }
                 }
             }
         }
@@ -579,8 +756,8 @@ export component MainWindow inherits Window {
                 padding-left: 9px;
                 padding-right: 9px;
                 spacing: 8px;
-                Text { text: Tips.text; color: Theme.text; font-size: 12px; vertical-alignment: center; }
-                if Tips.key != "": Figures { text: Tips.key; color: Theme.text-dim; font-size: 11px; }
+                Text { text: Tips.text; color: Theme.text; font-size: Theme.font(12px); vertical-alignment: center; }
+                if Tips.key != "": Figures { text: Tips.key; color: Theme.text-dim; font-size: Theme.font(11px); }
             }
         }
     }

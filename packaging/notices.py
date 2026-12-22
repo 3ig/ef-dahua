@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Prints the licences, or writes them to the file that is named, of everything that is inside a release."""
+"""Prints the licences, or writes them to the file that is named, of everything that is inside a release.
+
+--android before the file: for the Android app, after it was built for 32 bits."""
 
 import json
 import pathlib
@@ -16,12 +18,32 @@ the window use. The source code is where the release got them from:
   macOS    https://ffmpeg.org/releases, built by packaging/macos/ffmpeg.sh
   Windows  https://github.com/GyanD/codexffmpeg/releases
   Linux    https://packages.ubuntu.com, Ubuntu 24.04
+  Android  https://ffmpeg.org/releases, built by packaging/android/ffmpeg.sh
 
 It also contains these Rust packages:
 """
 
 
+ANDROID = ["aarch64-linux-android", "armv7-linux-androideabi"]
+NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE")
+
+
+def skia(bindings):
+    """The licences of Skia and of the libraries that are built into it."""
+    folder = bindings / "skia"
+    yield "Skia", folder / "LICENSE"
+    libraries = sorted((folder / "third_party" / "externals").iterdir())
+    for library in libraries:
+        for file in sorted(library.iterdir()):
+            if file.is_file() and file.name.upper().startswith(NAMES):
+                yield f"{library.name} (in Skia)", file
+    yield "freetype (in Skia)", folder / "third_party" / "externals" / "freetype" / "docs" / "FTL.TXT"
+
+
 def main():
+    android = "--android" in sys.argv
+    if android:
+        sys.argv.remove("--android")
     # Windows would otherwise write in its old code page, which lacks some letters in authors' names.
     if len(sys.argv) > 1:
         sys.stdout = open(sys.argv[1], "w", encoding="utf-8")
@@ -30,12 +52,13 @@ def main():
     command = ["cargo", "metadata", "--format-version", "1", "--locked"]
     host = subprocess.check_output(["rustc", "-vV"], text=True)
     host = next(l[6:] for l in host.splitlines() if l.startswith("host: "))
-    command += ["--filter-platform", host]
+    for target in ANDROID if android else [host]:
+        command += ["--filter-platform", target]
     meta = json.loads(subprocess.check_output(command))
     packages = {p["id"]: p for p in meta["packages"]}
     needs = {n["id"]: n["deps"] for n in meta["resolve"]["nodes"]}
     # What the app needs when it runs, not what is needed to build or test it.
-    todo = [i for i, p in packages.items() if p["name"] == "dh-app"]
+    todo = [i for i, p in packages.items() if p["name"] == ("dh-android" if android else "dh-app")]
     seen = set()
     while todo:
         package = todo.pop()
@@ -52,7 +75,12 @@ def main():
         print(f"  {title}: {package['license'] or 'see its licence file'}")
         folder = pathlib.Path(package["manifest_path"]).parent
         for file in sorted(folder.iterdir()):
-            if file.is_file() and file.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE")):
+            if file.is_file() and file.name.upper().startswith(NAMES):
+                text = file.read_text(encoding="utf-8", errors="replace").strip()
+                texts.setdefault(text, []).append(title)
+        if android and package["name"] == "skia-bindings":
+            for title, file in skia(folder):
+                print(f"  {title}")
                 text = file.read_text(encoding="utf-8", errors="replace").strip()
                 texts.setdefault(text, []).append(title)
     for text, titles in texts.items():

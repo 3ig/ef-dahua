@@ -1,6 +1,6 @@
 // The devices, and the cameras of the connected one.
 
-import { Theme } from "theme.slint";
+import { Theme, Form } from "theme.slint";
 import { Icon, Heading, Label, Figures, Pressable, IconButton, TextButton, Dot, Line, Spinner } from "widgets.slint";
 import { Camera, TileState } from "tile.slint";
 
@@ -12,7 +12,7 @@ export struct DeviceRow { id: string, name: string, detail: string, active: bool
 component CameraRow inherits Pressable {
     in property <Camera> camera;
     in property <bool> choosing; // which cameras are in the view
-    height: 32px;
+    height: Theme.finger(32px);
     fades: false;
     name: camera.title + (root.choosing && camera.included ? ", shown" : "");
     background: camera.selected && !root.choosing ? Theme.surface-strong : root.hovered ? Theme.surface : transparent;
@@ -40,8 +40,8 @@ component CameraRow inherits Pressable {
                     : camera.state == TileState.problem ? Theme.event : Theme.text-faint;
             }
         }
-        Text { text: camera.title; color: Theme.text; font-size: 13px; vertical-alignment: center; overflow: elide; min-width: 0px; horizontal-stretch: 1; }
-        Figures { text: camera.number; color: Theme.text-faint; font-size: 11px; }
+        Text { text: camera.title; color: Theme.text; font-size: Theme.font(13px); vertical-alignment: center; overflow: elide; min-width: 0px; horizontal-stretch: 1; }
+        Figures { text: camera.number; color: Theme.text-faint; font-size: Theme.font(11px); }
     }
 }
 
@@ -123,9 +123,9 @@ component DeviceCard inherits Rectangle {
                         alignment: center;
                         spacing: 3px;
                         horizontal-stretch: 1;
-                        Text { text: device.name; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; min-width: 0px; }
+                        Text { text: device.name; color: Theme.text; font-size: Theme.font(14px); font-weight: 600; overflow: elide; min-width: 0px; }
                         Label {
-                            text: top.hovered ? "Click to connect"
+                            text: top.hovered && Theme.form == Form.desktop ? "Click to connect"
                                 : !device.active ? device.detail
                                 : root.link == Link.online ? root.route
                                 : root.link == Link.lost ? "Connection lost" : "Connecting…";
@@ -138,23 +138,41 @@ component DeviceCard inherits Rectangle {
                         alignment: center;
                         if device.saved: HorizontalLayout {
                             if device.web == Web.opening: Rectangle {
-                                width: 30px;
+                                width: Theme.finger(30px);
                                 height: Theme.control;
                                 accessible-role: text;
                                 accessible-label: "Opening the web page of " + device.name;
                                 Spinner { size: 16px; }
                             }
                             if device.web != Web.opening: IconButton {
-                                width: 30px;
+                                width: Theme.finger(30px);
                                 icon: @image-url("icons/globe.svg");
-                                tip: device.web == Web.open ? "Show its web page again" : "Open its web page in the browser";
+                                tip: device.web == Web.open ? "Show its web page again" : Theme.form == Form.desktop ? "Open its web page in the browser" : "Open its web page";
                                 name: "Open the web page of " + device.name;
                                 active: device.web == Web.open;
                                 enabled: root.enabled;
                                 clicked => { root.open-web(); }
                             }
+                            // Instead of a menu, which the Back key would not close.
+                            if Theme.tv: IconButton {
+                                width: Theme.finger(30px);
+                                icon: @image-url("icons/pencil.svg");
+                                tip: "Edit";
+                                name: "Edit " + device.name;
+                                enabled: root.enabled;
+                                clicked => { root.edit(); }
+                            }
+                            if Theme.tv: IconButton {
+                                width: Theme.finger(30px);
+                                icon: @image-url("icons/trash.svg");
+                                tip: "Remove";
+                                name: "Remove " + device.name;
+                                enabled: root.enabled;
+                                clicked => { root.remove(); }
+                            }
                             more := IconButton {
-                                width: 30px;
+                                visible: !Theme.tv;
+                                width: Theme.tv ? 0px : Theme.finger(30px);
                                 icon: @image-url("icons/more.svg");
                                 tip: "More";
                                 name: "More about " + device.name;
@@ -174,7 +192,7 @@ component DeviceCard inherits Rectangle {
                 padding: 6px;
                 padding-top: 0px;
                 HorizontalLayout {
-                    height: 32px;
+                    height: Theme.finger(32px);
                     padding-left: 10px;
                     Heading {
                         text: root.cameras.length == 0 ? "" : root.choosing ? "CAMERAS SHOWN" : "CAMERAS";
@@ -183,15 +201,15 @@ component DeviceCard inherits Rectangle {
                     }
                     if root.choosing && root.cameras.length > 1: VerticalLayout {
                         alignment: center;
-                        TextButton { text: "All"; height: 24px; font-size: 11px; border-width: 0px; clicked => { root.all-cameras(); } }
+                        TextButton { text: "All"; height: Theme.finger(24px); font-size: Theme.font(11px); border-width: 0px; clicked => { root.all-cameras(); } }
                     }
                     VerticalLayout {
                         alignment: center;
                         TextButton {
                             text: root.link == Link.connecting ? "Cancel" : "Disconnect";
                             name: self.text + " " + device.name;
-                            height: 24px;
-                            font-size: 11px;
+                            height: Theme.finger(24px);
+                            font-size: Theme.font(11px);
                             border-width: 0px;
                             enabled: root.enabled;
                             clicked => { root.disconnect(); }
@@ -218,6 +236,10 @@ export component Sidebar inherits Rectangle {
     in property <bool> enabled: true;
     in property <string> warning;
     in property <length> full-width: Theme.sidebar;
+    // Parts of the screen that belong to the system.
+    in property <length> inset-left;
+    in property <length> inset-top;
+    in property <length> inset-bottom;
     callback add();
     callback connect(string);
     callback disconnect();
@@ -233,15 +255,19 @@ export component Sidebar inherits Rectangle {
 
     background: Theme.panel;
     clip: true;
+    accessible-role: groupbox;
+    accessible-label: "Devices";
     // Keeps its width while the sidebar slides away.
     VerticalLayout {
         x: root.width - root.full-width;
         width: root.full-width;
-        Rectangle { height: 44px; WindowMoveArea { } }
+        padding-left: root.inset-left;
+        padding-bottom: root.inset-bottom;
+        Rectangle { height: Theme.form != Form.desktop ? root.inset-top + 4px : 44px; WindowMoveArea { } }
         HorizontalLayout {
             padding-left: 20px;
             padding-right: 12px;
-            height: 32px;
+            height: Theme.control;
             Heading { text: "DEVICES"; horizontal-stretch: 1; }
             IconButton { icon: @image-url("icons/plus.svg"); tip: "Add device"; enabled: root.enabled; clicked => { root.add(); } }
         }
@@ -276,7 +302,7 @@ export component Sidebar inherits Rectangle {
                         padding: 20px;
                         spacing: 14px;
                         HorizontalLayout { alignment: center; Icon { source: @image-url("icons/recorder.svg"); size: 32px; color: Theme.text-faint; } }
-                        Label { text: "Add your recorder or camera to see its video here."; font-size: 13px; wrap: word-wrap; horizontal-alignment: center; }
+                        Label { text: "Add your recorder or camera to see its video here."; font-size: Theme.font(13px); wrap: word-wrap; horizontal-alignment: center; }
                         TextButton { text: "Add device"; primary: true; enabled: root.enabled; clicked => { root.add(); } }
                     }
                 }
@@ -285,7 +311,7 @@ export component Sidebar inherits Rectangle {
         if root.warning != "": HorizontalLayout {
             padding: 12px;
             spacing: 4px;
-            Text { text: root.warning; color: Theme.event; font-size: 12px; wrap: word-wrap; horizontal-stretch: 1; }
+            Text { text: root.warning; color: Theme.event; font-size: Theme.font(12px); wrap: word-wrap; horizontal-stretch: 1; }
             VerticalLayout {
                 alignment: start;
                 IconButton { icon: @image-url("icons/close.svg"); icon-size: 14px; tip: "Hide"; clicked => { root.dismiss-warning(); } }
@@ -298,8 +324,8 @@ export component Sidebar inherits Rectangle {
                 text: root.new-version != "" ? "Version " + root.new-version + " is available" : "Version " + root.version;
                 tip: "About this app, and new versions";
                 primary: root.new-version != "";
-                height: 26px;
-                font-size: 11px;
+                height: Theme.finger(26px);
+                font-size: Theme.font(11px);
                 border-width: 0px;
                 enabled: root.enabled;
                 clicked => { root.about(); }
