@@ -1,8 +1,17 @@
+// Google's copy of Maven Central comes first: the original often refuses GitHub's computers.
 pluginManagement {
-    repositories { google(); mavenCentral() }
+    repositories {
+        google()
+        maven { url = 'https://maven-central.storage-download.googleapis.com/maven2/' }
+        mavenCentral()
+    }
 }
 dependencyResolutionManagement {
-    repositories { google(); mavenCentral() }
+    repositories {
+        google()
+        maven { url = 'https://maven-central.storage-download.googleapis.com/maven2/' }
+        mavenCentral()
+    }
 }
 rootProject.name = 'ef-dahua'
 include ':app'
