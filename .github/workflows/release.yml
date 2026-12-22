@@ -58,7 +58,7 @@ jobs:
           if-no-files-found: error
 
   android:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04 # the NDK needs libclang 19 or later
     timeout-minutes: 120 # Skia is built from source for 32 bits
     steps:
       - uses: actions/checkout@v4
