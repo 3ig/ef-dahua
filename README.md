@@ -18,7 +18,7 @@
 
 ![Four cameras of a recorder, live, side by side](docs/images/live.jpg)
 
-<sub>The pictures in this file show invented scenes, played by a simulated recorder.</sub>
+<sub>The pictures in this file show invented scenes and devices.</sub>
 
 ## What it does
 
@@ -30,6 +30,8 @@
   quality, without encoding them again.
 - **Camera movement** for cameras that can pan, tilt and zoom, with their presets.
 - **Connects by serial number** (P2P), without port forwarding, or by IP address.
+- **Opens the device's own web page** in your browser, also by serial number, for the
+  settings that this app does not have.
 - **Updates itself** from this repository, if you want it to.
 - No account, no cloud service of its own, no telemetry.
 
@@ -45,6 +47,7 @@ manufacturer's relay.
 | --- | --- |
 | Live view, recordings, clips, SD substream | Tried with both recorders |
 | Moving a camera (PTZ) | Tried with one |
+| Opening the device's web page | Tried with both recorders |
 | macOS on Apple silicon | In daily use |
 | Linux | Passes its tests and opens on a virtual screen (ARM); not tried on a real desktop yet |
 | Windows, macOS on Intel | Not tried yet |
@@ -84,6 +87,9 @@ the keyboard shortcuts.
 - With a serial number, the app asks the manufacturer's P2P servers for the way to the
   device, as the manufacturer's own apps do. **That tunnel is not encrypted**: this is
   how the protocol works. Use a long, unique password for each device.
+- While the web page of a device is open by serial number, programs on your computer can
+  reach that page too. It still asks for its own login. The way to it closes ten minutes
+  after its last use, or with the app.
 - Once a day the app asks GitHub for the newest version. GitHub sees your IP address
   then, and nothing about your devices. Turn it off in Help → About ef-dahua.
 - An update is installed only when you ask for it, and only if its checksum is the one

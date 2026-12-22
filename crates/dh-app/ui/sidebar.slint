@@ -1,48 +1,46 @@
 // The devices, and the cameras of the connected one.
 
 import { Theme } from "theme.slint";
-import { Icon, Heading, Label, Figures, IconButton, TextButton, Dot, Line } from "widgets.slint";
+import { Icon, Heading, Label, Figures, Pressable, IconButton, TextButton, Dot, Line, Spinner } from "widgets.slint";
 import { Camera, TileState } from "tile.slint";
 
 export enum Link { none, connecting, online, lost }
-export struct DeviceRow { id: string, name: string, detail: string, active: bool }
+// The device's own web page, in the browser.
+export enum Web { closed, opening, open }
+export struct DeviceRow { id: string, name: string, detail: string, active: bool, saved: bool, web: Web }
 
-component CameraRow inherits Rectangle {
+component CameraRow inherits Pressable {
     in property <Camera> camera;
     in property <bool> choosing; // which cameras are in the view
-    callback clicked();
-    height: 30px;
-    border-radius: Theme.radius-small;
-    background: camera.selected && !root.choosing ? Theme.surface : touch.has-hover ? Theme.surface : transparent;
+    height: 32px;
+    fades: false;
+    name: camera.title + (root.choosing && camera.included ? ", shown" : "");
+    background: camera.selected && !root.choosing ? Theme.surface-strong : root.hovered ? Theme.surface : transparent;
     animate background { duration: Theme.fast; }
-    accessible-role: button;
-    accessible-label: camera.title + (root.choosing && camera.included ? ", shown" : "");
-    accessible-action-default => { root.clicked(); }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
     HorizontalLayout {
-        padding-left: 12px;
+        padding-left: 10px;
         padding-right: 10px;
         spacing: 10px;
-        if root.choosing: VerticalLayout {
+        VerticalLayout {
             alignment: center;
-            Rectangle {
+            width: 16px;
+            if root.choosing: Rectangle {
                 width: 16px;
                 height: 16px;
                 border-radius: 4px;
                 border-width: camera.included ? 0px : 1px;
-                border-color: Theme.surface-strong;
+                border-color: Theme.text-faint;
                 background: camera.included ? Theme.accent : Theme.canvas;
                 if camera.included: Icon { source: @image-url("icons/check.svg"); size: 12px; color: white; }
             }
-        }
-        if !root.choosing: VerticalLayout {
-            alignment: center;
-            Dot {
-                tint: camera.state == TileState.playing ? Theme.online
-                    : camera.state == TileState.problem ? Theme.event : Theme.offline;
+            if !root.choosing: Icon {
+                source: @image-url("icons/live.svg");
+                size: 16px;
+                color: camera.state == TileState.playing ? Theme.online
+                    : camera.state == TileState.problem ? Theme.event : Theme.text-faint;
             }
         }
-        Text { text: camera.title; color: Theme.text; font-size: 13px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        Text { text: camera.title; color: Theme.text; font-size: 13px; vertical-alignment: center; overflow: elide; min-width: 0px; horizontal-stretch: 1; }
         Figures { text: camera.number; color: Theme.text-faint; font-size: 11px; }
     }
 }
@@ -50,61 +48,161 @@ component CameraRow inherits Rectangle {
 component DeviceCard inherits Rectangle {
     in property <DeviceRow> device;
     in property <Link> link;
+    in property <string> route;
     in property <bool> enabled;
+    in property <[Camera]> cameras;
+    in property <bool> choosing;
     callback connect();
     callback disconnect();
     callback remove();
-    height: 52px;
-    border-radius: Theme.radius;
+    callback edit();
+    callback open-web();
+    callback camera-clicked(int);
+    callback all-cameras();
+
+    property <bool> online: device.active && root.link == Link.online;
+    property <color> state: !device.active ? Theme.offline : root.online ? Theme.online : Theme.event;
+
+    height: all.preferred-height;
+    border-radius: 10px;
     border-width: 1px;
-    border-color: device.active ? Theme.surface-strong : touch.has-hover ? Theme.border : transparent;
-    background: device.active || touch.has-hover ? Theme.surface : transparent;
+    border-color: device.active ? Theme.surface-strong : Theme.border;
+    background: device.active ? Theme.raised : transparent;
     animate background { duration: Theme.fast; }
-    accessible-role: button;
-    accessible-label: (device.active ? "Disconnect " : "Connect ") + device.name;
-    accessible-action-default => {
-        if (root.enabled) { if (device.active) { root.disconnect(); } else { root.connect(); } }
-    }
-    touch := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: device.active ? default : pointer;
-        clicked => { if (!device.active) { root.connect(); } }
-        HorizontalLayout {
-            padding-left: 12px;
-            padding-right: 6px;
-            spacing: 10px;
-            VerticalLayout {
-                alignment: center;
-                Dot {
-                    tint: !device.active ? Theme.offline : root.link == Link.online ? Theme.online : Theme.event;
-                    pulsing: device.active && root.link != Link.online;
+
+    menu := ContextMenuArea {
+        enabled: root.enabled && device.saved;
+        Menu {
+            MenuItem { title: device.active ? "Disconnect" : "Connect"; activated => { if (device.active) { root.disconnect(); } else { root.connect(); } } }
+            MenuItem { title: "Open Web Page"; enabled: device.web != Web.opening; activated => { root.open-web(); } }
+            MenuSeparator { }
+            MenuItem { title: "Edit…"; activated => { root.edit(); } }
+            MenuItem { title: "Remove…"; activated => { root.remove(); } }
+        }
+        all := VerticalLayout {
+            top := Pressable {
+                height: 60px;
+                border-radius: root.border-radius;
+                enabled: root.enabled && !device.active;
+                fades: false;
+                name: device.active ? device.name + ", chosen" : "Connect " + device.name;
+                clicked => { root.connect(); }
+                background: self.pressed ? Theme.surface-strong : self.hovered ? Theme.surface : transparent;
+                animate background { duration: Theme.fast; }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 6px;
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 36px;
+                            height: 36px;
+                            Rectangle {
+                                border-radius: Theme.radius;
+                                background: top.hovered ? Theme.accent : device.active ? Theme.surface-strong : Theme.surface;
+                                animate background { duration: Theme.fast; }
+                                Icon {
+                                    source: top.hovered ? @image-url("icons/play.svg") : @image-url("icons/recorder.svg");
+                                    size: 20px;
+                                    color: top.hovered ? white : device.active ? Theme.text : Theme.text-dim;
+                                }
+                            }
+                            if device.active: Rectangle { // cuts the dot out of the icon
+                                x: 27px;
+                                y: 27px;
+                                width: 12px;
+                                height: 12px;
+                                border-radius: 6px;
+                                background: Theme.raised;
+                                Dot { tint: root.state; pulsing: !root.online; }
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 3px;
+                        horizontal-stretch: 1;
+                        Text { text: device.name; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; min-width: 0px; }
+                        Label {
+                            text: top.hovered ? "Click to connect"
+                                : !device.active ? device.detail
+                                : root.link == Link.online ? root.route
+                                : root.link == Link.lost ? "Connection lost" : "Connecting…";
+                            color: device.active ? root.state : Theme.text-dim;
+                            overflow: elide;
+                            min-width: 0px;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        if device.saved: HorizontalLayout {
+                            if device.web == Web.opening: Rectangle {
+                                width: 30px;
+                                height: Theme.control;
+                                accessible-role: text;
+                                accessible-label: "Opening the web page of " + device.name;
+                                Spinner { size: 16px; }
+                            }
+                            if device.web != Web.opening: IconButton {
+                                width: 30px;
+                                icon: @image-url("icons/globe.svg");
+                                tip: device.web == Web.open ? "Show its web page again" : "Open its web page in the browser";
+                                name: "Open the web page of " + device.name;
+                                active: device.web == Web.open;
+                                enabled: root.enabled;
+                                clicked => { root.open-web(); }
+                            }
+                            more := IconButton {
+                                width: 30px;
+                                icon: @image-url("icons/more.svg");
+                                tip: "More";
+                                name: "More about " + device.name;
+                                enabled: root.enabled;
+                                clicked => {
+                                    menu.show({
+                                        x: more.absolute-position.x - menu.absolute-position.x,
+                                        y: more.absolute-position.y - menu.absolute-position.y + more.height,
+                                    });
+                                }
+                            }
+                        }
+                    }
                 }
             }
-            VerticalLayout {
-                alignment: center;
-                spacing: 2px;
-                horizontal-stretch: 1;
-                Text { text: device.name; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; min-width: 0px; }
-                Label { text: device.detail; font-size: 11px; color: Theme.text-faint; overflow: elide; min-width: 0px; }
-            }
-            VerticalLayout {
-                alignment: center;
+            if device.active: VerticalLayout {
+                padding: 6px;
+                padding-top: 0px;
                 HorizontalLayout {
-                    visible: touch.has-hover;
-                    IconButton {
-                        icon: @image-url("icons/power.svg");
-                        tip: device.active ? "Disconnect" : "Connect";
-                        name: self.tip + " " + device.name;
-                        enabled: root.enabled;
-                        clicked => { if (device.active) { root.disconnect(); } else { root.connect(); } }
+                    height: 32px;
+                    padding-left: 10px;
+                    Heading {
+                        text: root.cameras.length == 0 ? "" : root.choosing ? "CAMERAS SHOWN" : "CAMERAS";
+                        horizontal-stretch: 1;
+                        min-width: 0px;
                     }
-                    IconButton {
-                        icon: @image-url("icons/trash.svg");
-                        tip: "Remove from the list";
-                        name: "Remove " + device.name;
-                        enabled: root.enabled;
-                        clicked => { root.remove(); }
+                    if root.choosing && root.cameras.length > 1: VerticalLayout {
+                        alignment: center;
+                        TextButton { text: "All"; height: 24px; font-size: 11px; border-width: 0px; clicked => { root.all-cameras(); } }
                     }
+                    VerticalLayout {
+                        alignment: center;
+                        TextButton {
+                            text: root.link == Link.connecting ? "Cancel" : "Disconnect";
+                            name: self.text + " " + device.name;
+                            height: 24px;
+                            font-size: 11px;
+                            border-width: 0px;
+                            enabled: root.enabled;
+                            clicked => { root.disconnect(); }
+                        }
+                    }
+                }
+                for camera[i] in root.cameras: CameraRow {
+                    camera: camera;
+                    choosing: root.choosing;
+                    enabled: root.enabled;
+                    clicked => { root.camera-clicked(i); }
                 }
             }
         }
@@ -115,14 +213,17 @@ export component Sidebar inherits Rectangle {
     in property <[DeviceRow]> devices;
     in property <[Camera]> cameras;
     in property <Link> link;
+    in property <string> route;
     in property <bool> choosing;
     in property <bool> enabled: true;
     in property <string> warning;
-    in property <length> full-width: 248px;
+    in property <length> full-width: Theme.sidebar;
     callback add();
     callback connect(string);
     callback disconnect();
     callback remove(string);
+    callback edit(string);
+    callback open-web(string);
     callback camera-clicked(int);
     callback all-cameras();
     callback dismiss-warning();
@@ -149,40 +250,35 @@ export component Sidebar inherits Rectangle {
             content-width: self.width;
             content-height: list.preferred-height;
             list := VerticalLayout {
-                padding: 8px;
-                spacing: 4px;
+                padding: 10px;
+                spacing: 8px;
                 alignment: start;
-                for device in root.devices: VerticalLayout {
-                    spacing: 2px;
-                    DeviceCard {
-                        device: device;
-                        link: root.link;
-                        enabled: root.enabled;
-                        connect => { root.connect(device.id); }
-                        disconnect => { root.disconnect(); }
-                        remove => { root.remove(device.id); }
-                    }
-                    if device.active && root.cameras.length > 0: HorizontalLayout {
-                        height: 28px;
-                        padding-left: 12px;
-                        padding-right: 4px;
-                        Heading { text: root.choosing ? "CAMERAS SHOWN" : "CAMERAS"; horizontal-stretch: 1; }
-                        if root.choosing && root.cameras.length > 1: VerticalLayout {
-                            alignment: center;
-                            TextButton { text: "All"; height: 22px; font-size: 11px; border-width: 0px; clicked => { root.all-cameras(); } }
-                        }
-                    }
-                    for camera[i] in device.active ? root.cameras : []: CameraRow {
-                        camera: camera;
-                        choosing: root.choosing;
-                        clicked => { root.camera-clicked(i); }
-                    }
+                for device in root.devices: DeviceCard {
+                    device: device;
+                    link: root.link;
+                    route: root.route;
+                    enabled: root.enabled;
+                    cameras: root.cameras;
+                    choosing: root.choosing;
+                    connect => { root.connect(device.id); }
+                    disconnect => { root.disconnect(); }
+                    remove => { root.remove(device.id); }
+                    edit => { root.edit(device.id); }
+                    open-web => { root.open-web(device.id); }
+                    camera-clicked(i) => { root.camera-clicked(i); }
+                    all-cameras => { root.all-cameras(); }
                 }
-                if root.devices.length == 0: VerticalLayout {
-                    padding: 12px;
-                    spacing: 12px;
-                    Label { text: "Add your recorder or camera to see its video here."; wrap: word-wrap; }
-                    TextButton { text: "Add device"; primary: true; enabled: root.enabled; clicked => { root.add(); } }
+                if root.devices.length == 0: Rectangle {
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 14px;
+                        HorizontalLayout { alignment: center; Icon { source: @image-url("icons/recorder.svg"); size: 32px; color: Theme.text-faint; } }
+                        Label { text: "Add your recorder or camera to see its video here."; font-size: 13px; wrap: word-wrap; horizontal-alignment: center; }
+                        TextButton { text: "Add device"; primary: true; enabled: root.enabled; clicked => { root.add(); } }
+                    }
                 }
             }
         }

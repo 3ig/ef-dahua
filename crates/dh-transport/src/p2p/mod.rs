@@ -131,6 +131,11 @@ impl Tunnel {
         self.link.stray_bytes()
     }
 
+    /// Completes when the link is lost.
+    pub async fn lost(&self) {
+        self.link.lost().await;
+    }
+
     /// Open a channel to a TCP port of the device.
     pub async fn open(&self, port: u16) -> Result<DuplexStream, ConnectError> {
         self.link.open(port).await

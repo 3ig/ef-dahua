@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod forward;
 pub mod p2p;
 
 use std::fmt;
@@ -16,6 +17,9 @@ use tokio::net::TcpStream;
 
 /// Main service port of a device that was not configured otherwise.
 pub const DEFAULT_SERVICE_PORT: u16 = 37777;
+
+/// Port of the device's own web page, if it was not configured otherwise.
+pub const DEFAULT_WEB_PORT: u16 = 80;
 
 /// How to reach a device.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +99,20 @@ impl Session {
         match &self.route {
             Route::P2p(t) => Some(t),
             Route::Direct { .. } => None,
+        }
+    }
+
+    /// Port of the device's own web page.
+    pub fn web_port(&self) -> u16 {
+        let reported = self.tunnel().and_then(|t| t.ports().http);
+        reported.unwrap_or(DEFAULT_WEB_PORT)
+    }
+
+    /// Completes when the P2P link is lost. Never does without one.
+    pub async fn lost(&self) {
+        match &self.route {
+            Route::P2p(tunnel) => tunnel.lost().await,
+            Route::Direct { .. } => std::future::pending().await,
         }
     }
 

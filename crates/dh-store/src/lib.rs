@@ -47,6 +47,9 @@ pub struct Profile {
     /// lowest bit.
     #[serde(default)]
     pub older_moves: u32,
+    /// How many cameras it had the last time, or 0 if it was never connected.
+    #[serde(default)]
+    pub cameras: u8,
 }
 
 impl Profile {
@@ -59,6 +62,7 @@ impl Profile {
             user,
             substream: false,
             older_moves: 0,
+            cameras: 0,
         }
     }
 }

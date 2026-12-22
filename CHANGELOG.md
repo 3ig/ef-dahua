@@ -1,7 +1,11 @@
 # Changes
 
-## Unreleased
+## 0.2.0
 
+- Open the web page of a recorder or camera in the browser, also through the connection
+  by serial number
+- A new device list, which shows how each device is connected
+- Change the name, address, user name or password of a device
 - Windows: the app starts without the Visual C++ runtime from Microsoft
 
 ## 0.1.0

@@ -9,6 +9,7 @@ mod player;
 mod speaker;
 mod steer;
 mod updates;
+mod web;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
@@ -41,7 +42,7 @@ mod ui {
     slint::include_modules!();
 }
 use ui::{
-    Camera, Cell as FreeCell, Day, DeviceRow, Dialog, Link, MainWindow, Span, Theme, TileState,
+    Camera, Cell as FreeCell, Day, DeviceRow, Dialog, Link, MainWindow, Span, Theme, TileState, Web,
 };
 
 #[derive(Parser)]
@@ -157,6 +158,11 @@ struct App {
     retries: RefCell<HashMap<Option<usize>, Instant>>,
     /// The profile a dialog is about.
     subject: RefCell<String>,
+    /// Whether the password dialog is for the web page of the device.
+    asking_for_web: Cell<bool>,
+    /// The web pages of devices, by profile.
+    pages: RefCell<HashMap<String, web::Page>>,
+    page_count: Cell<u64>,
     /// A password to keep, unless the device says that it is wrong.
     unproven: RefCell<Option<(String, String)>>,
     playback: Cell<Playback>,
@@ -285,6 +291,7 @@ impl App {
 
     fn show_devices(&self) {
         let active = self.active();
+        let pages = self.pages.borrow();
         let mut rows: Vec<DeviceRow> = self
             .store
             .borrow()
@@ -293,8 +300,14 @@ impl App {
             .map(|p| DeviceRow {
                 id: p.id.as_str().into(),
                 name: p.name.as_str().into(),
-                detail: describe(&p.address).into(),
+                detail: summary(p).into(),
                 active: p.id == active,
+                saved: true,
+                web: match pages.get(&p.id) {
+                    None => Web::Closed,
+                    Some(page) if page.is_open() => Web::Open,
+                    Some(_) => Web::Opening,
+                },
             })
             .collect();
         if active.is_empty() && self.running.borrow().is_some() {
@@ -736,6 +749,8 @@ impl App {
                     Route::Files => "Files",
                 };
                 self.window.set_status(format!("{name}{text}").into());
+                self.window.set_route(text.into());
+                self.remember_cameras(cameras);
                 self.window.set_link(Link::Online);
                 if self.cameras.row_count() != cameras {
                     self.show_cameras(cameras);
@@ -837,13 +852,7 @@ impl App {
                 let forget = id.clone();
                 self.runtime
                     .spawn_blocking(move || password::forget(&forget));
-                self.ask_password(
-                    &id,
-                    &format!(
-                        "Login failed: {reason}. Check your details before you try again: \
-                         repeated failures can lock the account."
-                    ),
-                );
+                self.ask_password(&id, false, &refusal(&reason));
             }
             Event::Failed(reason) => {
                 self.stop();
@@ -1398,13 +1407,16 @@ impl App {
         self.runtime.spawn_blocking(move || open(folder.as_ref()));
     }
 
-    fn ask_password(&self, id: &str, message: &str) {
+    /// Ask for the password, to watch the device or to open its web page.
+    fn ask_password(&self, id: &str, for_web: bool, message: &str) {
         let Some(profile) = self.profile(id) else {
             return;
         };
         self.subject.replace(id.into());
         self.window.set_dialog_device(profile.name.into());
         self.window.set_dialog_message(message.into());
+        self.asking_for_web.set(for_web);
+        self.window.set_dialog_for_web(for_web);
         self.window.set_dialog(Dialog::Password);
     }
 
@@ -1418,10 +1430,12 @@ impl App {
                     app.unproven.take(); // from an earlier, abandoned attempt
                     app.start(&id, secret);
                 }
-                Ok(None) => app.ask_password(&id, ""),
-                Err(e) => {
-                    app.ask_password(&id, &format!("The saved password is not available. {e}"))
-                }
+                Ok(None) => app.ask_password(&id, false, ""),
+                Err(e) => app.ask_password(
+                    &id,
+                    false,
+                    &format!("The saved password is not available. {e}"),
+                ),
             });
         });
     }
@@ -1502,6 +1516,9 @@ impl App {
         }
         let id = self.subject.borrow().clone();
         self.window.set_dialog(Dialog::None);
+        if self.asking_for_web.get() {
+            return self.start_web(&id, secret);
+        }
         self.unproven
             .replace(remember.then(|| (id.clone(), secret.clone())));
         self.start(&id, secret);
@@ -1510,7 +1527,7 @@ impl App {
     fn add(&self, form: Form) {
         let secret = form.password.clone();
         let remember = form.remember;
-        let saved = form.profile().and_then(|profile| {
+        let saved = form.profile(None).and_then(|profile| {
             let id = profile.id.clone();
             let mut store = self.store.borrow_mut();
             store.save(profile).map_err(|e| e.to_string())?;
@@ -1520,9 +1537,63 @@ impl App {
             Ok(id) => {
                 self.show_devices();
                 self.subject.replace(id);
+                self.asking_for_web.set(false);
                 self.password_entered(secret, remember);
             }
             Err(message) => self.window.set_dialog_message(message.into()),
+        }
+    }
+
+    fn ask_edit(&self, id: &str) {
+        let Some(p) = self.profile(id) else { return };
+        self.subject.replace(p.id);
+        let (Address::Serial(address) | Address::Host(address)) = p.address;
+        self.window.set_edit_name(p.name.into());
+        self.window.set_edit_address(address.into());
+        let port = p.port.map(|p| p.to_string()).unwrap_or_default();
+        self.window.set_edit_port(port.into());
+        self.window.set_edit_user(p.user.into());
+        self.window.set_dialog_message("".into());
+        self.window.set_dialog(Dialog::Edit);
+    }
+
+    /// Save the changed details, and connect again where they make a difference.
+    fn edit(&self, form: Form) {
+        let Some(old) = self.profile(&self.subject.borrow()) else {
+            return;
+        };
+        let saved = form.profile(Some(&old)).and_then(|new| {
+            let mut store = self.store.borrow_mut();
+            store.save(new.clone()).map_err(|e| e.to_string())?;
+            Ok(new)
+        });
+        let new = match saved {
+            Ok(new) => new,
+            Err(message) => return self.window.set_dialog_message(message.into()),
+        };
+        self.show_devices();
+        self.window.set_dialog(Dialog::None);
+        let moved = new.port != old.port || !same_account(&new, &old);
+        if moved || !form.password.is_empty() {
+            self.close_web(&new.id);
+        }
+        if !form.password.is_empty() {
+            self.asking_for_web.set(false);
+            self.password_entered(form.password, form.remember);
+        } else if moved && self.active() == new.id {
+            self.connect(&new.id);
+        }
+    }
+
+    /// The list tells how many cameras a device has.
+    fn remember_cameras(&self, cameras: usize) {
+        let cameras = u8::try_from(cameras).unwrap_or(0);
+        let profile = self.profile(&self.active());
+        if let Some(mut profile) = profile.filter(|p| p.cameras != cameras) {
+            profile.cameras = cameras;
+            // It is only a help, and comes again with the next connection.
+            let _ = self.store.borrow_mut().save(profile);
+            self.show_devices();
         }
     }
 
@@ -1532,6 +1603,7 @@ impl App {
         if self.active() == id {
             self.stop();
         }
+        self.close_web(&id);
         if let Err(e) = self.store.borrow_mut().remove(&id) {
             self.window.set_warning(e.to_string().into());
             return;
@@ -1548,7 +1620,6 @@ impl App {
     }
 }
 
-/// Show a folder in the system's file manager.
 /// Open a folder or a web page with the program that the system has for it.
 fn open(what: &std::ffi::OsStr) {
     let program = if cfg!(target_os = "macos") {
@@ -1561,7 +1632,20 @@ fn open(what: &std::ffi::OsStr) {
     let _ = std::process::Command::new(program).arg(what).status();
 }
 
-/// What the "Add device" dialog holds.
+/// What to tell about a password that the device has refused.
+fn refusal(reason: &str) -> String {
+    format!(
+        "Login failed: {reason}. Check your details before you try again: \
+         repeated failures can lock the account."
+    )
+}
+
+/// Whether both lead to the same account of the same device.
+fn same_account(a: &Profile, b: &Profile) -> bool {
+    (&a.address, &a.user) == (&b.address, &b.user)
+}
+
+/// What the dialog for adding or changing a device holds.
 struct Form {
     name: String,
     address: String,
@@ -1572,7 +1656,9 @@ struct Form {
 }
 
 impl Form {
-    fn profile(&self) -> Result<Profile, String> {
+    /// The device it describes. When it changes an old one, the password may be
+    /// left out.
+    fn profile(&self, old: Option<&Profile>) -> Result<Profile, String> {
         let address = self.address.trim();
         if address.is_empty() || address.contains(|c: char| c.is_whitespace() || c == '/') {
             return Err("Enter the serial number or address of the device.".into());
@@ -1588,9 +1674,6 @@ impl Form {
         if user.is_empty() {
             return Err("Enter the user name.".into());
         }
-        if self.password.is_empty() {
-            return Err("Enter the password.".into());
-        }
         let address = if is_serial(address) {
             Address::Serial(address.into())
         } else {
@@ -1600,7 +1683,23 @@ impl Form {
             "" => describe(&address),
             n => n.into(),
         };
-        Ok(Profile::new(name, address, port, user.into()))
+        let mut new = Profile::new(name, address, port, user.into());
+        let same = old.filter(|old| same_account(&new, old));
+        if self.password.is_empty() && same.is_none() {
+            // The saved one must not go to another device.
+            return Err(match old {
+                None => "Enter the password.".into(),
+                Some(_) => "Enter the password for this address and user name.".into(),
+            });
+        }
+        if let Some(old) = old {
+            new.id = old.id.clone();
+            new.substream = old.substream;
+            if new.address == old.address {
+                (new.older_moves, new.cameras) = (old.older_moves, old.cameras);
+            }
+        }
+        Ok(new)
     }
 }
 
@@ -1617,6 +1716,19 @@ fn describe(address: &Address) -> String {
     match address {
         Address::Serial(s) => format!("Serial …{}", &s[s.len().saturating_sub(4)..]),
         Address::Host(h) => h.clone(),
+    }
+}
+
+/// The second line of a device in the list.
+fn summary(p: &Profile) -> String {
+    match (&p.address, p.cameras) {
+        (address, 0) => describe(address),
+        (address, n) => {
+            let address = describe(address);
+            let address = address.strip_prefix("Serial ").unwrap_or(&address);
+            let s = if n == 1 { "" } else { "s" };
+            format!("{n} camera{s}  ·  {address}")
+        }
     }
 }
 
@@ -1729,6 +1841,9 @@ fn main() -> anyhow::Result<()> {
         audible: Cell::new(None),
         retries: RefCell::default(),
         subject: RefCell::default(),
+        asking_for_web: Cell::new(false),
+        pages: RefCell::default(),
+        page_count: Cell::new(0),
         unproven: RefCell::default(),
         playback: Cell::new(Playback::new()),
         steps: Cell::new(0),
@@ -1768,6 +1883,20 @@ fn main() -> anyhow::Result<()> {
         });
     });
     w.on_remove(|| with_app(App::remove));
+    w.on_open_web(|id: slint::SharedString| with_app(|a| a.open_web(&id)));
+    w.on_ask_edit(|id: slint::SharedString| with_app(|a| a.ask_edit(&id)));
+    w.on_edit(|name, address, port, user, password, remember| {
+        with_app(|a| {
+            a.edit(Form {
+                name: name.into(),
+                address: address.into(),
+                port: port.into(),
+                user: user.into(),
+                password: password.into(),
+                remember,
+            });
+        });
+    });
     w.on_password_entered(|p, keep| with_app(|a| a.password_entered(p.into(), keep)));
     w.on_choose_grid(|i| with_app(|a| a.choose_grid(i)));
     w.on_select(|i| with_app(|a| a.select(i as usize)));
@@ -1917,7 +2046,7 @@ mod tests {
 
     #[test]
     fn form_checks_its_fields() {
-        let p = form().profile().unwrap();
+        let p = form().profile(None).unwrap();
         assert_eq!(p.address, Address::Serial("ABC1234XYZ".into()));
         assert_eq!(p.name, "Serial …4XYZ");
         for host in [
@@ -1955,17 +2084,59 @@ mod tests {
                 ..form()
             },
         ] {
-            assert!(bad.profile().is_err());
+            assert!(bad.profile(None).is_err());
         }
         let host = Form {
             address: "10.0.0.5".into(),
             port: "40000".into(),
             ..form()
         };
-        let p = host.profile().unwrap();
+        let p = host.profile(None).unwrap();
         assert_eq!(
             (p.address, p.port),
             (Address::Host("10.0.0.5".into()), Some(40000))
         );
+    }
+
+    #[test]
+    fn a_saved_password_stays_with_its_device() {
+        let mut old = form().profile(None).unwrap();
+        (old.cameras, old.older_moves, old.substream) = (4, 2, true);
+        let form = || Form {
+            password: String::new(),
+            ..form()
+        };
+        let renamed = Form {
+            name: "Garden".into(),
+            port: "40000".into(),
+            ..form()
+        };
+        let new = renamed.profile(Some(&old)).unwrap();
+        assert_eq!((new.name.as_str(), new.port), ("Garden", Some(40000)));
+        let kept = |p: &Profile| (p.id.clone(), p.cameras, p.older_moves, p.substream);
+        assert_eq!(kept(&new), kept(&old));
+        let elsewhere = |password: &str| Form {
+            address: "10.0.0.5".into(),
+            password: password.into(),
+            ..form()
+        };
+        assert!(elsewhere("").profile(Some(&old)).is_err());
+        let new = elsewhere("pw").profile(Some(&old)).unwrap();
+        assert_eq!(kept(&new), (old.id.clone(), 0, 0, true));
+        let other_user = Form {
+            user: "guest".into(),
+            ..form()
+        };
+        assert!(other_user.profile(Some(&old)).is_err());
+    }
+
+    #[test]
+    fn devices_are_summed_up() {
+        let mut p = form().profile(None).unwrap();
+        assert_eq!(summary(&p), "Serial …4XYZ");
+        p.cameras = 4;
+        assert_eq!(summary(&p), "4 cameras  ·  …4XYZ");
+        (p.cameras, p.address) = (1, Address::Host("nvr.local".into()));
+        assert_eq!(summary(&p), "1 camera  ·  nvr.local");
     }
 }

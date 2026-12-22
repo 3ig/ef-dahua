@@ -85,6 +85,11 @@ impl Link {
         self.stray.load(Ordering::Relaxed)
     }
 
+    /// Completes when the link has ended.
+    pub async fn lost(&self) {
+        self.commands.closed().await;
+    }
+
     async fn call<T>(
         &self,
         make: impl FnOnce(oneshot::Sender<T>) -> Command,

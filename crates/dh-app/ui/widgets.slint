@@ -38,8 +38,9 @@ export component Line inherits Rectangle {
 }
 
 // What all buttons share: hovering, pressing, keyboard focus and the tooltip.
-component Pressable inherits Rectangle {
+export component Pressable inherits Rectangle {
     in property <bool> enabled: true;
+    in property <bool> fades: true; // when it is not enabled
     in property <string> tip;
     in property <string> key; // the shortcut, shown in the tooltip
     in property <string> name: root.tip;
@@ -49,7 +50,7 @@ component Pressable inherits Rectangle {
     private property <bool> tipped;
 
     border-radius: Theme.radius-small;
-    opacity: root.enabled ? 1 : 0.4;
+    opacity: root.enabled || !root.fades ? 1 : 0.4;
     accessible-role: button;
     accessible-label: root.name;
     accessible-enabled: root.enabled;

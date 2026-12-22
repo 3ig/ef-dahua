@@ -63,38 +63,47 @@ component Named inherits VerticalLayout {
     @children
 }
 
-export component AddDialog inherits Panel {
+// Adds a device, or changes one.
+export component DeviceDialog inherits Panel {
+    in property <bool> editing;
+    in property <string> name;
+    in property <string> address;
+    in property <string> port;
+    in property <string> user: "admin";
     in property <string> message;
-    callback add(string, string, string, string, string, bool);
-    title: "Add device";
-    init => { address.focus(); }
-    function submit() { root.add(name.text, address.text, port.text, user.text, password.text, keep.checked); }
-    Named { name: "Serial number, or IP address"; address := Field { label: "Serial number, or IP address"; figures: true; accepted => { root.submit(); } } }
+    callback save(string, string, string, string, string, bool);
+    title: root.editing ? "Edit device" : "Add device";
+    init => { if (root.editing) { name.focus(); } else { address.focus(); } }
+    function submit() { root.save(name.text, address.text, port.text, user.text, password.text, keep.checked); }
+    Named { name: "Serial number, or IP address"; address := Field { label: "Serial number, or IP address"; text: root.address; figures: true; accepted => { root.submit(); } } }
     HorizontalLayout {
         spacing: 12px;
-        Named { name: "Name"; horizontal-stretch: 1; name := Field { label: "Name"; placeholder: "Optional"; accepted => { root.submit(); } } }
-        Named { name: "Port"; width: 110px; port := Field { label: "Port"; placeholder: "Usual"; figures: true; accepted => { root.submit(); } } }
+        Named { name: "Name"; horizontal-stretch: 1; name := Field { label: "Name"; text: root.name; placeholder: "Optional"; accepted => { root.submit(); } } }
+        Named { name: "Port"; width: 110px; port := Field { label: "Port"; text: root.port; placeholder: "Usual"; figures: true; accepted => { root.submit(); } } }
     }
     HorizontalLayout {
         spacing: 12px;
-        Named { name: "User name on the device"; width: 174px; user := Field { label: "User name"; text: "admin"; accepted => { root.submit(); } } }
-        Named { name: "Password"; width: 174px; password := Field { label: "Password"; secret: true; accepted => { root.submit(); } } }
+        Named { name: "User name on the device"; width: 174px; user := Field { label: "User name"; text: root.user; accepted => { root.submit(); } } }
+        Named { name: "Password"; width: 174px; password := Field { label: "Password"; secret: true; placeholder: root.editing ? "Unchanged" : ""; accepted => { root.submit(); } } }
     }
     keep := Check { text: "Remember the password in the system keychain"; checked: true; }
     if root.message != "": Message { text: root.message; }
-    Buttons { action: "Add and connect"; cancelled => { root.closed(); } accepted => { root.submit(); } }
+    Buttons { action: root.editing ? "Save" : "Add and connect"; cancelled => { root.closed(); } accepted => { root.submit(); } }
 }
 
 export component PasswordDialog inherits Panel {
     in property <string> device;
     in property <string> message;
+    in property <bool> for-web;
     callback entered(string, bool);
+    property <bool> keep: !root.for-web;
     title: "Password for " + root.device;
     init => { secret.focus(); }
     if root.message != "": Message { text: root.message; }
-    secret := Field { label: "Password"; secret: true; accepted => { root.entered(self.text, keep.checked); } }
-    keep := Check { text: "Remember the password in the system keychain"; checked: true; }
-    Buttons { action: "Connect"; cancelled => { root.closed(); } accepted => { root.entered(secret.text, keep.checked); } }
+    if root.for-web: Label { text: "It is needed to reach the device. The web page then asks for a login of its own."; font-size: 13px; wrap: word-wrap; }
+    secret := Field { label: "Password"; secret: true; accepted => { root.entered(self.text, root.keep); } }
+    if !root.for-web: Check { text: "Remember the password in the system keychain"; checked: true; toggled => { root.keep = self.checked; } }
+    Buttons { action: root.for-web ? "Open web page" : "Connect"; cancelled => { root.closed(); } accepted => { root.entered(secret.text, root.keep); } }
 }
 
 export component RemoveDialog inherits Panel {

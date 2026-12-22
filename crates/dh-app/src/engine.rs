@@ -19,7 +19,7 @@ use crate::player::{Cameras, Library, Speed};
 use crate::speaker::Speaker;
 use crate::steer::{self, Steer};
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(40);
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(40);
 const SILENCE: Duration = Duration::from_secs(15);
 const MAX_CAMERAS: u8 = 16;
 /// Frames waiting for the decoder beyond which pictures are skipped.

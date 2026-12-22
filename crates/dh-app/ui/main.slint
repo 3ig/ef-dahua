@@ -4,12 +4,12 @@ import { Theme, Tips } from "theme.slint";
 import { Icon, Label, Figures, Heading, IconButton, TextButton, Choice, Dot, Line, Spinner } from "widgets.slint";
 import { Camera, CameraTile, TileState } from "tile.slint";
 import { Timeline, Span } from "timeline.slint";
-import { Sidebar, DeviceRow, Link } from "sidebar.slint";
-import { AddDialog, PasswordDialog, RemoveDialog, OlderDialog, AboutDialog, UpdateState, CalendarDialog, ClipDialog, KeysDialog, Day } from "dialogs.slint";
+import { Sidebar, DeviceRow, Link, Web } from "sidebar.slint";
+import { DeviceDialog, PasswordDialog, RemoveDialog, OlderDialog, AboutDialog, UpdateState, CalendarDialog, ClipDialog, KeysDialog, Day } from "dialogs.slint";
 
-export { Theme, Camera, TileState, Span, DeviceRow, Link, Day, UpdateState }
+export { Theme, Camera, TileState, Span, DeviceRow, Link, Web, Day, UpdateState }
 
-export enum Dialog { none, add, password, remove, calendar, clip, keys, older, about }
+export enum Dialog { none, add, edit, password, remove, calendar, clip, keys, older, about }
 // An unused place in the grid, in parts of it.
 export struct Cell { x: float, y: float, width: float, height: float }
 
@@ -29,6 +29,7 @@ export component MainWindow inherits Window {
     in property <[Cell]> free-cells;
     in property <Link> link;
     in property <string> status;
+    in property <string> route; // how the device is reached
     in-out property <string> warning;
     in property <bool> recordings-available;
     in property <bool> recordings-mode;
@@ -42,6 +43,11 @@ export component MainWindow inherits Window {
     in-out property <Dialog> dialog;
     in-out property <string> dialog-message;
     in property <string> dialog-device;
+    in property <bool> dialog-for-web;
+    in property <string> edit-name;
+    in property <string> edit-address;
+    in property <string> edit-port;
+    in property <string> edit-user;
 
     in property <string> day-text;
     in property <string> day-note;
@@ -84,6 +90,9 @@ export component MainWindow inherits Window {
 
     callback connect(string);
     callback disconnect();
+    callback open-web(string);
+    callback ask-edit(string);
+    callback edit(string, string, string, string, string, bool);
     callback ask-remove(string);
     callback remove();
     callback use-older();
@@ -121,7 +130,7 @@ export component MainWindow inherits Window {
 
     property <bool> chrome: !root.theater;
     // Room beside the sidebar. The bars leave out what does not fit.
-    property <length> room: root.width - (root.sidebar && root.chrome ? 248px : 0px);
+    property <length> room: root.width - (root.sidebar && root.chrome ? Theme.sidebar : 0px);
     property <bool> narrow: root.room < 900px;
     property <bool> connected: root.cameras.length > 0;
 
@@ -218,6 +227,7 @@ export component MainWindow inherits Window {
                 devices: root.devices;
                 cameras: root.cameras;
                 link: root.link;
+                route: root.route;
                 choosing: root.recordings-mode;
                 enabled: root.dialog == Dialog.none;
                 warning: root.warning;
@@ -225,6 +235,8 @@ export component MainWindow inherits Window {
                 connect(id) => { root.connect(id); }
                 disconnect => { root.disconnect(); }
                 remove(id) => { root.ask-remove(id); }
+                edit(id) => { root.ask-edit(id); }
+                open-web(id) => { root.open-web(id); }
                 camera-clicked(i) => { root.camera-clicked(i); }
                 all-cameras => { root.all-cameras(); }
                 dismiss-warning => { root.warning = ""; }
@@ -488,13 +500,24 @@ export component MainWindow inherits Window {
             }
         }
 
-        if root.dialog == Dialog.add: AddDialog {
+        if root.dialog == Dialog.edit: DeviceDialog {
+            editing: true;
+            name: root.edit-name;
+            address: root.edit-address;
+            port: root.edit-port;
+            user: root.edit-user;
             message: root.dialog-message;
             closed => { root.close-dialog(); }
-            add(name, address, port, user, password, keep) => { root.add(name, address, port, user, password, keep); }
+            save(name, address, port, user, password, keep) => { root.edit(name, address, port, user, password, keep); }
+        }
+        if root.dialog == Dialog.add: DeviceDialog {
+            message: root.dialog-message;
+            closed => { root.close-dialog(); }
+            save(name, address, port, user, password, keep) => { root.add(name, address, port, user, password, keep); }
         }
         if root.dialog == Dialog.password: PasswordDialog {
             device: root.dialog-device;
+            for-web: root.dialog-for-web;
             message: root.dialog-message;
             closed => { root.close-dialog(); }
             entered(password, keep) => { root.password-entered(password, keep); }
