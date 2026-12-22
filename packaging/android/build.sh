@@ -14,6 +14,7 @@ export ANDROID_JAR=$ANDROID_HOME/platforms/android-36/android.jar
 # The build of Skia for 32 bits, for which there is no ready-made one, and cargo-ndk
 # look for other names. On GitHub's computers those lead to an older NDK.
 export ANDROID_NDK=$ANDROID_NDK_ROOT ANDROID_NDK_HOME=$ANDROID_NDK_ROOT
+headers=$(echo "$ANDROID_NDK_ROOT"/toolchains/llvm/prebuilt/*/sysroot)
 options=(--locked -p dh-android)
 abis="${ABIS:-arm64-v8a}"
 if [ "$kind" = release ]; then
@@ -29,8 +30,9 @@ for abi in $abis; do
     esac
     [ -d "target/ffmpeg-$abi" ] || packaging/android/ffmpeg.sh "$abi"
     # The headers refuse a target without a version of Android. cargo-ndk sets the same
-    # variable without the version, but with underscores, which come second.
-    env "FFMPEG_DIR=$PWD/target/ffmpeg-$abi" "BINDGEN_EXTRA_CLANG_ARGS_$target=--target=${clang}26" \
+    # variable without the version, but with underscores, which come second. So this has
+    # to name the folder of the headers too, or those of this computer may be used.
+    env "FFMPEG_DIR=$PWD/target/ffmpeg-$abi" "BINDGEN_EXTRA_CLANG_ARGS_$target=--target=${clang}26 --sysroot=$headers" \
         cargo ndk -t "$abi" -P 26 -o "$source/main/jniLibs" build "${options[@]}"
     cp "target/ffmpeg-$abi"/lib/*.so "$source/main/jniLibs/$abi/"
 done
