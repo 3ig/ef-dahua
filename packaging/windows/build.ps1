@@ -24,6 +24,9 @@ python packaging\notices.py "$app\THIRD-PARTY.txt"
 # This computer has the runtime, so starting the program would not show that it needs it.
 $program = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes("$PWD\$app\ef-dahua.exe"))
 if ($program -match "(vcruntime|msvcp)\d+\w*\.dll") { throw "The program needs $($Matches[0])" }
+# Windows shows its own icon for a program without one, so count those inside.
+$shell = Add-Type -PassThru -Name Shell -Namespace Native -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern uint ExtractIconEx(string file, int index, IntPtr large, IntPtr small, uint count);'
+if ($shell::ExtractIconEx("$PWD\$app\ef-dahua.exe", -1, [IntPtr]::Zero, [IntPtr]::Zero, 0) -lt 1) { throw "The program has no icon" }
 # Fails here rather than at a user's computer if a library is missing.
 $run = Start-Process "$app\ef-dahua.exe" --version -Wait -PassThru
 if ($run.ExitCode -ne 0) { throw "The program does not start: $($run.ExitCode)" }

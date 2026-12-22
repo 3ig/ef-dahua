@@ -17,6 +17,8 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 slint = "~1.19"
 slint-build = "~1.19"
+# The icon of the program on Windows.
+winresource = { version = "0.1", default-features = false }
 # Where the controls are, for the arrows of a remote control. Slint does not promise to keep this.
 i-slint-core = { version = "~1.19", default-features = false }
 cpal = "0.16"

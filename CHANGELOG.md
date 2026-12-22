@@ -5,6 +5,7 @@
 - An app for Android 8 or later, on phones, tablets and Android TV. It works by touch or
   with a TV's remote control, and has everything that the desktop app has
 - Switching from live view to recordings no longer leaves an old picture behind
+- Windows: the program has its icon
 - macOS: after an update, the system asks for your Mac's password only once for each
   device, not at every connection
 
