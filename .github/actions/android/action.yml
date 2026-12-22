@@ -15,7 +15,7 @@ runs:
         sudo apt-get update
         sudo apt-get install -y libclang-dev ninja-build
         ndk=30.0.16248370
-        yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+        (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" "platforms;android-36" "build-tools;36.0.0" > /dev/null
         echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
         rustup target add aarch64-linux-android armv7-linux-androideabi
         cargo install cargo-ndk --version 4.1.2 --locked

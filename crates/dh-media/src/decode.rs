@@ -297,6 +297,27 @@ pub(crate) mod tests {
         check(VideoCodec::H265, data, |b| (b >> 1) & 0x3F < 32);
     }
 
+    /// The mean difference of areas of 8 by 8 pixels. Single pixels differ more, because
+    /// the quick way does not mix them, and each FFmpeg takes others.
+    fn difference(a: &Picture, b: &Picture) -> f32 {
+        let areas = |p: &Picture| {
+            let across = p.width as usize / 8;
+            let mut sums = vec![0u32; across * (p.height as usize / 8) * 3];
+            for (i, pixel) in p.rgba.chunks(4).enumerate() {
+                let (x, y) = (i % p.width as usize / 8, i / p.width as usize / 8);
+                for (c, value) in pixel[..3].iter().enumerate() {
+                    if let Some(sum) = sums.get_mut((y * across + x) * 3 + c) {
+                        *sum += u32::from(*value);
+                    }
+                }
+            }
+            sums
+        };
+        let (a, b) = (areas(a), areas(b));
+        let off: u32 = a.iter().zip(&b).map(|(a, b)| a.abs_diff(*b)).sum();
+        off as f32 / 64.0 / a.len() as f32
+    }
+
     #[test]
     fn the_quick_way_looks_the_same() {
         let data = include_bytes!("../tests/data/synthetic.h264");
@@ -312,10 +333,15 @@ pub(crate) mod tests {
             let (smooth, quick) = (last(false, size), last(true, size));
             assert_eq!((smooth.width, smooth.height), (quick.width, quick.height));
             assert!(quick.rgba.chunks(4).all(|p| p[3] == 255));
-            let pairs = smooth.rgba.iter().zip(&quick.rgba);
-            let off: u64 = pairs.map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
-            let mean = off as f32 / quick.rgba.len() as f32;
-            assert!(mean < 6.0, "{size:?}: {mean}");
+            let off = difference(&smooth, &quick);
+            assert!(off < 10.0, "{size:?}: {off}");
+            // It would notice wrong colours, and a picture in the wrong place.
+            let mut wrong = quick.clone();
+            wrong.rgba.chunks_mut(4).for_each(|p| p.swap(0, 2));
+            assert!(difference(&smooth, &wrong) > 30.0);
+            let mut wrong = quick.clone();
+            wrong.rgba.rotate_right(4 * 16);
+            assert!(difference(&smooth, &wrong) > 30.0);
         }
         let odd = last(true, (101, 75));
         assert_eq!((odd.width, odd.height), (100, 74));
