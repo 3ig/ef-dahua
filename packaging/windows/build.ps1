@@ -17,7 +17,7 @@ foreach ($library in "avcodec", "avformat", "avutil", "swscale", "swresample") {
     Copy-Item "$env:FFMPEG_DIR\bin\$library-*.dll" $app
 }
 Copy-Item LICENSE "$app\LICENSE.txt"
-python packaging\notices.py | Out-File -Encoding utf8 "$app\THIRD-PARTY.txt"
+python packaging\notices.py "$app\THIRD-PARTY.txt"
 # Tells the app that it may replace the files of this folder.
 "ef-dahua $version" | Out-File -Encoding utf8 "$app\ef-dahua-release.txt"
 # Fails here rather than at a user's computer if a library is missing.

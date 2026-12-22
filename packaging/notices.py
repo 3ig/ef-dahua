@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Prints the licences of everything that is inside a release."""
+"""Prints the licences, or writes them to the file that is named, of everything that is inside a release."""
 
 import json
 import pathlib
 import subprocess
+import sys
 
 HEAD = """ef-dahua is free software under the GNU General Public License, version 3 or
 later. Its source code is at https://github.com/3ig/ef-dahua
@@ -21,6 +22,11 @@ It also contains these Rust packages:
 
 
 def main():
+    # Windows would otherwise write in its old code page, which lacks some letters in authors' names.
+    if len(sys.argv) > 1:
+        sys.stdout = open(sys.argv[1], "w", encoding="utf-8")
+    else:
+        sys.stdout.reconfigure(encoding="utf-8")
     command = ["cargo", "metadata", "--format-version", "1", "--locked"]
     host = subprocess.check_output(["rustc", "-vV"], text=True)
     host = next(l[6:] for l in host.splitlines() if l.startswith("host: "))

@@ -35,6 +35,8 @@ jobs:
           [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "Cargo.toml has $version"; exit 1; }
       - uses: dtolnay/rust-toolchain@stable
       - uses: ./.github/actions/dependencies
+        with:
+          macos-ffmpeg: false
       - name: macOS
         if: runner.os == 'macOS'
         run: |
