@@ -1,8 +1,9 @@
 # Changes
 
-## Unreleased
+## 0.3.0
 
-- An app for Android 8 or later, and for Android TV with its remote control
+- An app for Android 8 or later, on phones, tablets and Android TV. It works by touch or
+  with a TV's remote control, and has everything that the desktop app has
 - Switching from live view to recordings no longer leaves an old picture behind
 - macOS: after an update, the system asks for your Mac's password only once for each
   device, not at every connection

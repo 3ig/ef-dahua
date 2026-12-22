@@ -1454,7 +1454,7 @@ dependencies = [
 
 [[package]]
 name = "dh-android"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "dh-app",
  "dh-store",
@@ -1464,7 +1464,7 @@ dependencies = [
 
 [[package]]
 name = "dh-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -1489,7 +1489,7 @@ dependencies = [
 
 [[package]]
 name = "dh-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -1506,7 +1506,7 @@ dependencies = [
 
 [[package]]
 name = "dh-client"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytes",
  "dh-proto",
@@ -1518,7 +1518,7 @@ dependencies = [
 
 [[package]]
 name = "dh-media"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytes",
  "dh-proto",
@@ -1528,7 +1528,7 @@ dependencies = [
 
 [[package]]
 name = "dh-proto"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -1546,7 +1546,7 @@ dependencies = [
 
 [[package]]
 name = "dh-store"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "android-native-keyring-store",
  "directories",
@@ -1561,7 +1561,7 @@ dependencies = [
 
 [[package]]
 name = "dh-transport"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytes",
  "dh-proto",
@@ -1573,7 +1573,7 @@ dependencies = [
 
 [[package]]
 name = "dh-update"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "flate2",
  "self_update",
