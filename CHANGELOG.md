@@ -1,5 +1,10 @@
 # Changes
 
+## Unreleased
+
+- macOS: after an update, the system asks for your Mac's password only once for each
+  device, not at every connection
+
 ## 0.2.0
 
 - Open the web page of a recorder or camera in the browser, also through the connection

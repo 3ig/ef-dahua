@@ -193,6 +193,30 @@ pub mod password {
     use keyring::{Entry, Error};
 
     pub fn load(id: &str) -> Result<Option<String>, StoreError> {
+        #[cfg(target_os = "macos")]
+        return super::mac::load(id);
+        #[cfg(not(target_os = "macos"))]
+        read(id)
+    }
+
+    pub fn save(id: &str, password: &str) -> Result<(), StoreError> {
+        #[cfg(target_os = "macos")]
+        return super::mac::save(id, password);
+        #[cfg(not(target_os = "macos"))]
+        write(id, password)
+    }
+
+    pub fn forget(id: &str) -> Result<(), StoreError> {
+        #[cfg(target_os = "macos")]
+        return super::mac::forget(id);
+        #[cfg(not(target_os = "macos"))]
+        match Entry::new(SERVICE, id)?.delete_credential() {
+            Ok(()) | Err(Error::NoEntry) => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub(super) fn read(id: &str) -> Result<Option<String>, StoreError> {
         match Entry::new(SERVICE, id)?.get_password() {
             Ok(p) => Ok(Some(p)),
             Err(Error::NoEntry) => Ok(None),
@@ -200,14 +224,95 @@ pub mod password {
         }
     }
 
-    pub fn save(id: &str, password: &str) -> Result<(), StoreError> {
+    pub(super) fn write(id: &str, password: &str) -> Result<(), StoreError> {
         Ok(Entry::new(SERVICE, id)?.set_password(password)?)
+    }
+}
+
+/// macOS lets only the build that saved a password read it without asking. The app
+/// has no certificate from Apple, so each new version counts as another app. After
+/// the user has allowed it once, the new version saves the password again as its own.
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    use security_framework::base::Error;
+    use security_framework::item::{ItemClass, ItemSearchOptions, Reference, SearchResult};
+    use security_framework::os::macos::keychain::SecKeychain;
+
+    use super::password::{read, write};
+    use super::{StoreError, SERVICE};
+
+    const NOT_FOUND: i32 = -25300;
+
+    /// Whether the system may ask the user is one switch for the whole process.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    fn lock() -> MutexGuard<'static, ()> {
+        ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn failed(e: Error) -> StoreError {
+        keyring::Error::PlatformFailure(Box::new(e)).into()
+    }
+
+    /// Do something without letting the system ask the user.
+    fn quietly<T>(work: impl FnOnce() -> Result<T, StoreError>) -> Result<T, StoreError> {
+        let _quiet = SecKeychain::disable_user_interaction().map_err(failed)?;
+        work()
+    }
+
+    pub fn load(id: &str) -> Result<Option<String>, StoreError> {
+        let _guard = lock();
+        if let Ok(found) = quietly(|| read(id)) {
+            return Ok(found);
+        }
+        let found = read(id)?; // asks the user
+        if let Some(password) = &found {
+            // If this fails, the user is only asked again the next time.
+            let _ = replace(id, password);
+        }
+        Ok(found)
+    }
+
+    pub fn save(id: &str, password: &str) -> Result<(), StoreError> {
+        let _guard = lock();
+        // Without asking first. That fails if the keychain is locked.
+        replace(id, password).or_else(|_| write(id, password))
     }
 
     pub fn forget(id: &str) -> Result<(), StoreError> {
-        match Entry::new(SERVICE, id)?.delete_credential() {
-            Ok(()) | Err(Error::NoEntry) => Ok(()),
-            Err(e) => Err(e.into()),
+        let _guard = lock();
+        delete(id)
+    }
+
+    fn replace(id: &str, password: &str) -> Result<(), StoreError> {
+        quietly(|| {
+            delete(id)?;
+            write(id, password)
+        })
+    }
+
+    /// Unlike the keyring crate, this does not read the password first, which could
+    /// ask the user.
+    fn delete(id: &str) -> Result<(), StoreError> {
+        let found = ItemSearchOptions::new()
+            .class(ItemClass::generic_password())
+            .service(SERVICE)
+            .account(id)
+            .load_refs(true)
+            .search();
+        match found {
+            Ok(items) => {
+                for item in items {
+                    if let SearchResult::Ref(Reference::KeychainItem(item)) = item {
+                        item.delete();
+                    }
+                }
+                Ok(())
+            }
+            Err(e) if e.code() == NOT_FOUND => Ok(()),
+            Err(e) => Err(failed(e)),
         }
     }
 }
