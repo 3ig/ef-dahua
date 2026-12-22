@@ -8,7 +8,8 @@ $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches
 $target = ((rustc -vV) -match '^host: ') -replace '^host: '
 $app = "dist\ef-dahua"
 
-$env:RUSTFLAGS = "--remap-path-prefix=$PWD=. --remap-path-prefix=$HOME=~"
+# crt-static: not every computer has the Visual C++ runtime, so it goes into the program.
+$env:RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=$PWD=. --remap-path-prefix=$HOME=~"
 cargo build --release --locked -p dh-app --target-dir target\bundle
 if (Test-Path $app) { Remove-Item -Recurse $app }
 New-Item -ItemType Directory -Force $app | Out-Null
@@ -20,6 +21,9 @@ Copy-Item LICENSE "$app\LICENSE.txt"
 python packaging\notices.py "$app\THIRD-PARTY.txt"
 # Tells the app that it may replace the files of this folder.
 "ef-dahua $version" | Out-File -Encoding utf8 "$app\ef-dahua-release.txt"
+# This computer has the runtime, so starting the program would not show that it needs it.
+$program = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes("$PWD\$app\ef-dahua.exe"))
+if ($program -match "(vcruntime|msvcp)\d+\w*\.dll") { throw "The program needs $($Matches[0])" }
 # Fails here rather than at a user's computer if a library is missing.
 $run = Start-Process "$app\ef-dahua.exe" --version -Wait -PassThru
 if ($run.ExitCode -ne 0) { throw "The program does not start: $($run.ExitCode)" }

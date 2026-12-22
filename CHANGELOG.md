@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- Windows: the app starts without the Visual C++ runtime from Microsoft
+
 ## 0.1.0
 
 The first public version.
